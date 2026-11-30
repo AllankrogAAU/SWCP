@@ -22,11 +22,86 @@ public sealed class SandboxResultConsumerTests
             errorClassification);
 
     [Fact]
-    public async Task ProcessResultAsync_RoutingBackend_PublishesRoutingTaskAndSetsRoutingQueued()
+    public void ClassifySandboxError_MapsAllCanonicalSandboxOutcomes()
+    {
+        var id = Guid.NewGuid();
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.CompileError,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(id, compiled: false, "compile_error;compiler-flags-not-yet-applied")));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.CompileTimeout,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(id, compiled: false, "compile_timeout;compiler-flags-not-yet-applied")));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.RuntimeTimeout,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(
+                id,
+                compiled: true,
+                "run_timeout;compiler-flags-not-yet-applied",
+                new SandboxTestResult(false, "", "", 124, 2000, null))));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.RuntimeTimeout,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(
+                id,
+                compiled: true,
+                "success",
+                new SandboxTestResult(false, "", "", 124, 2000, null))));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.RuntimeCrash,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(
+                id,
+                compiled: true,
+                "success",
+                new SandboxTestResult(false, "", "Segmentation fault", 139, 5, null))));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.RuntimeError,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(
+                id,
+                compiled: true,
+                "success",
+                new SandboxTestResult(false, "", "", 1, 5, null))));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.WrongOutput,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(
+                id,
+                compiled: true,
+                "success",
+                new SandboxTestResult(false, "1", "", 0, 5, null))));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.NoError,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(
+                id,
+                compiled: true,
+                "success",
+                new SandboxTestResult(true, "42", "", 0, 5, null))));
+
+        Assert.Equal(
+            SandboxErrorClassifier.ErrorTypes.NoError,
+            SandboxErrorClassifier.Classify(CreateSandboxResult(id, compiled: true, "success")));
+    }
+
+    [Theory]
+    [InlineData(true, "success", 0, true, "no_error")]
+    [InlineData(true, "success", 0, false, "wrong_output")]
+    [InlineData(true, "success", 139, false, "runtime_crash")]
+    [InlineData(false, "compile_error", null, false, "compile_error")]
+    public async Task ProcessResultAsync_RoutingBackend_PublishesClassifiedCategoryAndSetsRoutingQueued(
+        bool compiled,
+        string errorClassification,
+        int? exitCode,
+        bool passed,
+        string expectedCategory)
     {
         using var fixture = new CoreApiTestFixture();
         var user = await fixture.SeedUserAsync($"student-{Guid.NewGuid():N}", "Password123!", UserRole.Student);
-        var assignment = await fixture.SeedAssignmentAsync("Pointers", "pointers");
+        var assignment = await fixture.SeedAssignmentAsync("Pointers", "Check pointer dereferences");
         var submissionId = Guid.NewGuid();
 
         using (var scope = fixture.Services.CreateScope())
@@ -54,15 +129,19 @@ public sealed class SandboxResultConsumerTests
             fixture.TaskPublisher,
             fixture.Services.GetRequiredService<SubmissionEvents>());
 
+        var tests = compiled
+            ? new[] { new SandboxTestResult(passed, "ok", "", exitCode, 5, null) }
+            : Array.Empty<SandboxTestResult>();
+
         await consumer.ProcessResultAsync(
-            CreateSandboxResult(submissionId, compiled: true, "success", new SandboxTestResult(true, "ok", "", 0, 5, null)),
+            CreateSandboxResult(submissionId, compiled, errorClassification, tests),
             null,
             CancellationToken.None);
 
         Assert.Empty(fixture.TaskPublisher.PublishedLlmTasks);
         var routingTask = Assert.Single(fixture.TaskPublisher.PublishedRoutingTasks);
         Assert.Equal(submissionId, routingTask.SubmissionId);
-        Assert.Equal("pointers", routingTask.Category);
+        Assert.Equal(expectedCategory, routingTask.Category);
         Assert.Equal("int main() { return 0; }", routingTask.SourceCode);
 
         using var verifyScope = fixture.Services.CreateScope();

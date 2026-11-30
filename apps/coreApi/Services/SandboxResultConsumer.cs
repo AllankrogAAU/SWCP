@@ -166,18 +166,19 @@ public sealed class SandboxResultConsumer(
 
         if (submission.LlmBackend == "routing")
         {
+            var category = SandboxErrorClassifier.Classify(result);
             submission.Status = SubmissionStatus.ROUTING_QUEUED;
             await database.SaveChangesAsync(cancellationToken);
 
             var routeQueueTimer = Stopwatch.StartNew();
             await publisher.PublishRoutingTaskAsync(
-                new RoutingTask(submission.Id, assignment.TaskFocus, submission.SourceCode, traceParent),
+                new RoutingTask(submission.Id, category, submission.SourceCode, traceParent),
                 cancellationToken);
             logger.LogInformation(
-                "Pipeline stage queued {event_name} {stage} {submission_id} {trace_id} {queue_publish_ms} {status}",
+                "Pipeline stage queued {event_name} {stage} {submission_id} {trace_id} {queue_publish_ms} {status} {error_type}",
                 "pipeline.stage.queued", "routing", submission.Id,
                 traceParent?.Split('-') is { Length: 4 } routeTraceParts ? routeTraceParts[1] : null,
-                routeQueueTimer.ElapsedMilliseconds, "queued");
+                routeQueueTimer.ElapsedMilliseconds, "queued", category);
             await events.PublishAsync(
                 submission,
                 "routing_queued",

@@ -94,10 +94,18 @@ public sealed class SubmissionReconciler(
 
             if (submission.Status == SubmissionStatus.ROUTING_QUEUED)
             {
+                if (string.IsNullOrWhiteSpace(submission.SandboxOutputJson) ||
+                    System.Text.Json.JsonSerializer.Deserialize<SandboxResult>(submission.SandboxOutputJson) is not { } sandboxResult)
+                {
+                    await FailStuckSubmissionAsync(submission, "Missing sandbox output for routing.", now, cancellationToken);
+                    continue;
+                }
+
                 submission.RetryCount++;
                 submission.UpdatedAtUtc = now;
+                var category = SandboxErrorClassifier.Classify(sandboxResult);
                 await publisher.PublishRoutingTaskAsync(
-                    new RoutingTask(submission.Id, assignment.TaskFocus, submission.SourceCode),
+                    new RoutingTask(submission.Id, category, submission.SourceCode),
                     cancellationToken,
                     submission.RetryCount);
                 await events.PublishAsync(submission, "retry", "Routing requeued by Core API", 65, cancellationToken);
