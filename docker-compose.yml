@@ -45,12 +45,16 @@ services:
       context: ./apps/debertaRouter
       dockerfile: Dockerfile
     environment:
+      NATS_URL: nats://nats:4222
       DEBERTA_MODEL_PATH: ${DEBERTA_MODEL_PATH:-/models/checkpoint-1215}
       DEBERTA_ROUTER_MODE: ${DEBERTA_ROUTER_MODE:-model}
     volumes:
       - ./benchmarking_2/models/deberta/checkpoint-1215:/models/checkpoint-1215:ro
+    depends_on:
+      nats:
+        condition: service_healthy
     healthcheck:
-      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      test: ["CMD-SHELL", "test -f /tmp/healthy"]
       interval: 10s
       timeout: 5s
       retries: 12
@@ -69,22 +73,14 @@ services:
       Jwt__PublicKeyDirectory: /public
       Jwt__Issuer: SWCP.CoreApi
       Jwt__Audience: SWCP.Client
-      DebertaRouter__BaseUrl: http://deberta-router:8080
       SeedDevelopmentUsers: ${SEED_DEVELOPMENT_USERS:-false}
       DevelopmentUsers__TeacherUsername: ${DEV_TEACHER_USERNAME:-${DEV_TEACHER_EMAIL:-}}
       DevelopmentUsers__TeacherPassword: ${DEV_TEACHER_PASSWORD:-}
-      LocalLlm__RoutingMethod: ${LOCAL_LLM_ROUTING_METHOD:-confidence_score}
-      LocalLlm__AzureFallbackThreshold: ${LOCAL_LLM_AZURE_FALLBACK_THRESHOLD:-0}
-      LocalLlm__EscalateDiagnosisConfidence: ${LOCAL_LLM_ESCALATE_DIAGNOSIS_CONFIDENCE:-uncertain,guessing}
-      LocalLlm__EscalateRootCauseCategories: ${LOCAL_LLM_ESCALATE_ROOT_CAUSE_CATEGORIES:-pointer_memory}
-      LocalLlm__EscalateErrorTypes: ${LOCAL_LLM_ESCALATE_ERROR_TYPES:-wrong_output,runtime_error}
     volumes:
       - jwt-private:/private
       - jwt-public:/public
     depends_on:
       nats:
-        condition: service_healthy
-      deberta-router:
         condition: service_healthy
       db:
         condition: service_healthy
@@ -117,13 +113,6 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  sandbox-runtime-image:
-    image: c-sandbox-runtime:latest
-    build:
-      context: ./apps/cSandbox
-      dockerfile: Dockerfile
-    entrypoint: ["/bin/sh", "-c", "true"]
-
   c-sandbox-worker:
     build:
       context: ./apps/cSandbox
@@ -131,7 +120,6 @@ services:
     privileged: true
     environment:
       NATS_URL: nats://nats:4222
-      SANDBOX_BACKEND: runsc
       SANDBOX_ROOTFS_PATH: /opt/sandbox-rootfs
     tmpfs:
       - /tmp:rw,exec,size=512m

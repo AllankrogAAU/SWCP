@@ -41,9 +41,6 @@ public sealed class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbC
             entity.Property(submission => submission.SandboxOutputJson).HasColumnType("jsonb");
             entity.Property(submission => submission.LlmFeedback).HasColumnType("text");
             entity.Property(submission => submission.TaskSolved);
-            entity.Property(submission => submission.ConfidenceScorePercent);
-            entity.Property(submission => submission.DiagnosisConfidence).HasMaxLength(32);
-            entity.Property(submission => submission.RootCauseCategory).HasMaxLength(32);
             entity.Property(submission => submission.ErrorMessage).HasColumnType("text");
             entity.HasOne(submission => submission.User)
                 .WithMany()
@@ -54,7 +51,7 @@ public sealed class CoreDbContext(DbContextOptions<CoreDbContext> options) : DbC
                 .HasForeignKey(submission => submission.AssignmentId)
                 .OnDelete(DeleteBehavior.Restrict);
             entity.HasIndex(submission => new { submission.Status, submission.UpdatedAtUtc })
-                .HasFilter("\"Status\" IN ('PENDING', 'SANDBOX_QUEUED', 'SANDBOX_PROCESSING', 'LLM_QUEUED', 'LLM_PROCESSING')");
+                .HasFilter("\"Status\" IN ('PENDING', 'SANDBOX_QUEUED', 'SANDBOX_PROCESSING', 'ROUTING_QUEUED', 'LLM_QUEUED', 'LLM_PROCESSING')");
             entity.HasIndex(submission => new { submission.UserId, submission.CreatedAtUtc })
                 .IsDescending(false, true);
         });

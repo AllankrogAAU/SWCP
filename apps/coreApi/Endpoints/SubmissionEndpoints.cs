@@ -30,7 +30,6 @@ public static class SubmissionEndpoints
         ClaimsPrincipal principal,
         CoreDbContext database,
         NatsTaskPublisher publisher,
-        ISubmissionRouter submissionRouter,
         SubmissionEvents events,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken)
@@ -56,9 +55,9 @@ public static class SubmissionEndpoints
         }
 
         var backend = request.LlmBackend.Trim().ToLowerInvariant();
-        if (backend is not ("azure" or "local"))
+        if (backend is not ("routing" or "azure" or "local"))
         {
-            return Results.BadRequest(new { error = "LlmBackend must be 'azure' or 'local'." });
+            return Results.BadRequest(new { error = "LlmBackend must be 'routing', 'azure', or 'local'." });
         }
 
         var action = request.Action.Trim().ToLowerInvariant();
@@ -72,38 +71,6 @@ public static class SubmissionEndpoints
         if (assignment is null)
         {
             return Results.NotFound(new { error = "Assignment not found." });
-        }
-
-        if (action != "run")
-        {
-            try
-            {
-                backend = await submissionRouter.RouteAsync(
-                    assignment.TaskFocus,
-                    request.SourceCode,
-                    cancellationToken);
-            }
-            catch (HttpRequestException exception)
-            {
-                logger.LogError(exception, "DeBERTa routing service is unavailable.");
-                return Results.Problem(
-                    statusCode: StatusCodes.Status503ServiceUnavailable,
-                    title: "Automatic submission routing is unavailable.");
-            }
-            catch (TaskCanceledException exception) when (!cancellationToken.IsCancellationRequested)
-            {
-                logger.LogError(exception, "DeBERTa routing request timed out.");
-                return Results.Problem(
-                    statusCode: StatusCodes.Status503ServiceUnavailable,
-                    title: "Automatic submission routing timed out.");
-            }
-            catch (InvalidDataException exception)
-            {
-                logger.LogError(exception, "DeBERTa routing service returned an invalid response.");
-                return Results.Problem(
-                    statusCode: StatusCodes.Status502BadGateway,
-                    title: "Automatic submission routing returned an invalid response.");
-            }
         }
 
         var submission = new Submission
@@ -228,19 +195,17 @@ public static class SubmissionEndpoints
         ClaimsPrincipal principal,
         CoreDbContext database,
         NatsTaskPublisher publisher,
-        ISubmissionRouter submissionRouter,
         SubmissionEvents events,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken) =>
         Create(new CreateSubmissionRequest(request.AssignmentId, request.SourceCode, request.LlmBackend, "hint"),
-            principal, database, publisher, submissionRouter, events, loggerFactory, cancellationToken);
+            principal, database, publisher, events, loggerFactory, cancellationToken);
 
     private static Task<IResult> Run(
         CodeActionRequest request,
         ClaimsPrincipal principal,
         CoreDbContext database,
         NatsTaskPublisher publisher,
-        ISubmissionRouter submissionRouter,
         SubmissionEvents events,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken) =>
@@ -250,7 +215,7 @@ public static class SubmissionEndpoints
                 request.LlmBackend,
                 "run",
                 request.StandardInput),
-            principal, database, publisher, submissionRouter, events, loggerFactory, cancellationToken);
+            principal, database, publisher, events, loggerFactory, cancellationToken);
 
     private static async Task<IResult> Cancel(
         Guid id,
@@ -435,9 +400,6 @@ public static class SubmissionEndpoints
         item.GetSandboxOutput(),
         item.LlmFeedback,
         item.TaskSolved,
-        item.ConfidenceScorePercent,
-        item.DiagnosisConfidence,
-        item.RootCauseCategory,
         item.ErrorMessage,
         item.CreatedAtUtc,
         item.UpdatedAtUtc);

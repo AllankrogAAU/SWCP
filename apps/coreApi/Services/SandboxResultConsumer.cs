@@ -14,8 +14,7 @@ public sealed class SandboxResultConsumer(
     INatsJSContext jetStream,
     IServiceScopeFactory scopeFactory,
     NatsTaskPublisher publisher,
-    SubmissionEvents events,
-    IConfiguration configuration) : BackgroundService
+    SubmissionEvents events) : BackgroundService
 {
     private const ulong MaxDeliveryAttempts = 5;
     private static readonly ActivitySource ActivitySource = new("SWCP.CoreApi");
@@ -164,22 +163,36 @@ public sealed class SandboxResultConsumer(
 
         var assignment = submission.Assignment
             ?? throw new InvalidOperationException($"Assignment {submission.AssignmentId} was not found.");
-        var prompt = SubmissionPromptBuilder.Build(assignment, submission, result);
 
-        string? routedErrorType = null;
-        var routingMethod = LocalLlmRouting.GetRoutingMethod(configuration);
-        if (submission.LlmBackend == "local" &&
-            routingMethod == LocalLlmRouting.ErrorType &&
-            LocalLlmRouting.ShouldRouteToAzureByErrorType(configuration, result, out var errorType))
+        if (submission.LlmBackend == "routing")
         {
-            routedErrorType = errorType;
-            submission.LlmBackend = "azure";
+            submission.Status = SubmissionStatus.ROUTING_QUEUED;
+            await database.SaveChangesAsync(cancellationToken);
+
+            var routeQueueTimer = Stopwatch.StartNew();
+            await publisher.PublishRoutingTaskAsync(
+                new RoutingTask(submission.Id, assignment.TaskFocus, submission.SourceCode, traceParent),
+                cancellationToken);
+            logger.LogInformation(
+                "Pipeline stage queued {event_name} {stage} {submission_id} {trace_id} {queue_publish_ms} {status}",
+                "pipeline.stage.queued", "routing", submission.Id,
+                traceParent?.Split('-') is { Length: 4 } routeTraceParts ? routeTraceParts[1] : null,
+                routeQueueTimer.ElapsedMilliseconds, "queued");
+            await events.PublishAsync(
+                submission,
+                "routing_queued",
+                "Routing submission to AI model",
+                65,
+                cancellationToken,
+                traceParent);
+            return;
         }
 
+        var prompt = SubmissionPromptBuilder.Build(assignment, submission, result);
         submission.Status = SubmissionStatus.LLM_QUEUED;
         await database.SaveChangesAsync(cancellationToken);
 
-        var queueTimer = System.Diagnostics.Stopwatch.StartNew();
+        var queueTimer = Stopwatch.StartNew();
         await publisher.PublishLlmTaskAsync(
             new LlmTask(submission.Id, submission.LlmBackend, prompt.SystemPrompt, prompt.UserPrompt,
                 prompt.Parameters, traceParent, prompt.EvaluationMode, prompt.SandboxFailed),
@@ -189,19 +202,5 @@ public sealed class SandboxResultConsumer(
             "pipeline.stage.queued", "llm", submission.Id,
             traceParent?.Split('-') is { Length: 4 } llmTraceParts ? llmTraceParts[1] : null,
             queueTimer.ElapsedMilliseconds, "queued", submission.LlmBackend);
-
-        if (routedErrorType is not null)
-        {
-            logger.LogInformation(
-                "Routing submission {SubmissionId} to azure via {RoutingMethod}: sandbox errorType='{ErrorType}'",
-                submission.Id, routingMethod, routedErrorType);
-            await events.PublishAsync(
-                submission,
-                "llm_queued",
-                $"Sandbox error type '{routedErrorType}'; routing to cloud LLM",
-                50,
-                cancellationToken,
-                traceParent);
-        }
     }
 }

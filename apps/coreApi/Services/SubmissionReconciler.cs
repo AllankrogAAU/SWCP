@@ -56,7 +56,7 @@ public sealed class SubmissionReconciler(
         var llmCutoff = now - _llmStuckAfter;
         var stale = await database.Submissions
             .FromSqlInterpolated(
-                $"SELECT * FROM \"Submissions\" WHERE ((\"Status\" = 'PENDING' AND \"UpdatedAtUtc\" < {pendingCutoff}) OR (\"Status\" = 'SANDBOX_QUEUED' AND \"UpdatedAtUtc\" < {queuedCutoff}) OR (\"Status\" = 'SANDBOX_PROCESSING' AND \"UpdatedAtUtc\" < {sandboxProcessingCutoff}) OR (\"Status\" IN ('LLM_QUEUED', 'LLM_PROCESSING') AND \"UpdatedAtUtc\" < {llmCutoff})) ORDER BY \"UpdatedAtUtc\" LIMIT 25 FOR UPDATE SKIP LOCKED")
+                $"SELECT * FROM \"Submissions\" WHERE ((\"Status\" = 'PENDING' AND \"UpdatedAtUtc\" < {pendingCutoff}) OR (\"Status\" IN ('SANDBOX_QUEUED', 'ROUTING_QUEUED') AND \"UpdatedAtUtc\" < {queuedCutoff}) OR (\"Status\" = 'SANDBOX_PROCESSING' AND \"UpdatedAtUtc\" < {sandboxProcessingCutoff}) OR (\"Status\" IN ('LLM_QUEUED', 'LLM_PROCESSING') AND \"UpdatedAtUtc\" < {llmCutoff})) ORDER BY \"UpdatedAtUtc\" LIMIT 25 FOR UPDATE SKIP LOCKED")
             .ToListAsync(cancellationToken);
 
         foreach (var submission in stale)
@@ -73,9 +73,12 @@ public sealed class SubmissionReconciler(
 
             if (submission.RetryCount >= _maxSandboxRetries)
             {
+                var timeoutMessage = submission.Status == SubmissionStatus.ROUTING_QUEUED
+                    ? "Submission timed out during AI routing."
+                    : "Submission timed out during sandbox evaluation.";
                 await FailStuckSubmissionAsync(
                     submission,
-                    "Submission timed out during sandbox evaluation.",
+                    timeoutMessage,
                     now,
                     cancellationToken);
                 continue;
@@ -86,6 +89,18 @@ public sealed class SubmissionReconciler(
             if (assignment is null)
             {
                 await FailStuckSubmissionAsync(submission, "Assignment no longer exists.", now, cancellationToken);
+                continue;
+            }
+
+            if (submission.Status == SubmissionStatus.ROUTING_QUEUED)
+            {
+                submission.RetryCount++;
+                submission.UpdatedAtUtc = now;
+                await publisher.PublishRoutingTaskAsync(
+                    new RoutingTask(submission.Id, assignment.TaskFocus, submission.SourceCode),
+                    cancellationToken,
+                    submission.RetryCount);
+                await events.PublishAsync(submission, "retry", "Routing requeued by Core API", 65, cancellationToken);
                 continue;
             }
 

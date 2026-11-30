@@ -45,31 +45,29 @@ public sealed class SubmissionEndpointsTests : IClassFixture<CoreApiTestFixture>
     }
 
     [Fact]
-    public async Task CreateSubmission_UsesRouterAndAssignmentTaskFocus()
+    public async Task CreateSubmission_RoutingBackend_PersistsRoutingUntilRouterCompletes()
     {
         const string sourceCode = "int main() { return 0; }";
         var student = await _fixture.SeedUserAsync("student_routed", "pass123", UserRole.Student);
         var assignment = await _fixture.SeedAssignmentAsync("Routing Assignment", "loops");
         var token = _fixture.GenerateJwt(student);
-        _fixture.SubmissionRouter.Routes["loops"] = "local";
 
         using var request = new HttpRequestMessage(HttpMethod.Post, "/api/submissions");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         request.Content = JsonContent.Create(new CreateSubmissionRequest(
-            assignment.Id, sourceCode, "azure", "submit"));
+            assignment.Id, sourceCode, "routing", "submit"));
 
         var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.Accepted, response.StatusCode);
 
         var accepted = await response.Content.ReadFromJsonAsync<JsonElement>();
         var submissionId = accepted.GetProperty("submissionId").GetGuid();
-        Assert.Contains(("loops", sourceCode), _fixture.SubmissionRouter.Calls);
 
         using var getRequest = new HttpRequestMessage(HttpMethod.Get, $"/api/submissions/{submissionId}");
         getRequest.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
         var getResponse = await _client.SendAsync(getRequest);
         var submission = await getResponse.Content.ReadFromJsonAsync<JsonElement>();
-        Assert.Equal("local", submission.GetProperty("llmBackend").GetString());
+        Assert.Equal("routing", submission.GetProperty("llmBackend").GetString());
     }
 
     [Fact]

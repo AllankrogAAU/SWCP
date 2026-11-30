@@ -13,6 +13,7 @@ public enum SubmissionStatus
     PENDING,
     SANDBOX_QUEUED,
     SANDBOX_PROCESSING,
+    ROUTING_QUEUED,
     LLM_QUEUED,
     LLM_PROCESSING,
     COMPLETED,
@@ -53,9 +54,6 @@ public sealed class Submission
     public string? SandboxOutputJson { get; set; }
     public string? LlmFeedback { get; set; }
     public bool? TaskSolved { get; set; }
-    public double? ConfidenceScorePercent { get; set; }
-    public string? DiagnosisConfidence { get; set; }
-    public string? RootCauseCategory { get; set; }
     public string? ErrorMessage { get; set; }
     public DateTimeOffset CreatedAtUtc { get; set; }
     public DateTimeOffset UpdatedAtUtc { get; set; }

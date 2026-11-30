@@ -74,22 +74,19 @@ public sealed partial class MessagingContractsTests
     }
 
     [Fact]
-    public void LlmResult_SerializationRoundTrip_PreservesConfidenceScore()
+    public void RoutingContracts_SerializationRoundTrip_PreservesFields()
     {
-        var result = new LlmResult(
-            Guid.NewGuid(),
-            "success",
-            "Feedback",
-            new LlmTokenUsage(10, 5, 15),
-            null,
-            true,
-            87.5);
+        var task = new RoutingTask(Guid.NewGuid(), "loops", "int main() { return 0; }", "00-abc-def-01");
+        var taskJson = JsonSerializer.Serialize(task);
+        var roundTrippedTask = JsonSerializer.Deserialize<RoutingTask>(taskJson);
+        Assert.NotNull(roundTrippedTask);
+        Assert.Equal(task, roundTrippedTask);
 
-        var json = JsonSerializer.Serialize(result);
-        var deserialized = JsonSerializer.Deserialize<LlmResult>(json);
-
-        Assert.NotNull(deserialized);
-        Assert.Equal(87.5, deserialized.ConfidenceScorePercent);
+        var result = new RoutingResult(task.SubmissionId, "local");
+        var resultJson = JsonSerializer.Serialize(result);
+        var roundTrippedResult = JsonSerializer.Deserialize<RoutingResult>(resultJson);
+        Assert.NotNull(roundTrippedResult);
+        Assert.Equal(result, roundTrippedResult);
     }
 
     [Fact]

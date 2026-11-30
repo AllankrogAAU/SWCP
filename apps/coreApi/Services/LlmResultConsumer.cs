@@ -13,9 +13,7 @@ public sealed class LlmResultConsumer(
     ILogger<LlmResultConsumer> logger,
     INatsJSContext jetStream,
     IServiceScopeFactory scopeFactory,
-    SubmissionEvents events,
-    NatsTaskPublisher publisher,
-    IConfiguration configuration) : BackgroundService
+    SubmissionEvents events) : BackgroundService
 {
     private const ulong MaxDeliveryAttempts = 5;
     private static readonly ActivitySource ActivitySource = new("SWCP.CoreApi");
@@ -79,18 +77,9 @@ public sealed class LlmResultConsumer(
             ActivityKind.Consumer,
             traceParent ?? string.Empty);
 
-        var routingMethod = LocalLlmRouting.GetRoutingMethod(configuration);
-
-        var fallbackThreshold = configuration.GetValue<double>("LocalLlm:AzureFallbackThreshold", 0);
-        if (fallbackThreshold is < 0 or > 100)
-        {
-            throw new InvalidOperationException("LocalLlm:AzureFallbackThreshold must be between 0 and 100.");
-        }
-
         await using var scope = scopeFactory.CreateAsyncScope();
         var database = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
         var submission = await database.Submissions
-            .Include(item => item.Assignment)
             .SingleOrDefaultAsync(item => item.Id == result.SubmissionId, cancellationToken);
         if (submission is not null &&
             submission.Status is SubmissionStatus.COMPLETED or SubmissionStatus.FAILED)
@@ -107,73 +96,11 @@ public sealed class LlmResultConsumer(
             return;
         }
 
-        var escalationReason = GetEscalationReason(routingMethod, fallbackThreshold, result, submission);
-        if (escalationReason is not null &&
-            submission.Assignment is not null &&
-            !string.IsNullOrWhiteSpace(submission.SandboxOutputJson) &&
-            JsonSerializer.Deserialize<SandboxResult>(submission.SandboxOutputJson) is { } sandboxResult)
-        {
-            var prompt = SubmissionPromptBuilder.Build(submission.Assignment, submission, sandboxResult);
-
-            if (result.ConfidenceScorePercent is not null)
-            {
-                submission.ConfidenceScorePercent = result.ConfidenceScorePercent;
-            }
-            if (!string.IsNullOrWhiteSpace(result.DiagnosisConfidence))
-            {
-                submission.DiagnosisConfidence = result.DiagnosisConfidence;
-            }
-            if (!string.IsNullOrWhiteSpace(result.RootCauseCategory))
-            {
-                submission.RootCauseCategory = result.RootCauseCategory;
-            }
-            submission.LlmBackend = "azure";
-            submission.Status = SubmissionStatus.LLM_QUEUED;
-            submission.UpdatedAtUtc = DateTimeOffset.UtcNow;
-            await database.SaveChangesAsync(cancellationToken);
-
-            await publisher.PublishLlmTaskAsync(
-                new LlmTask(
-                    submission.Id,
-                    "azure",
-                    prompt.SystemPrompt,
-                    prompt.UserPrompt,
-                    prompt.Parameters,
-                    traceParent,
-                    prompt.EvaluationMode,
-                    prompt.SandboxFailed),
-                cancellationToken);
-
-            logger.LogInformation(
-                "Escalating submission {SubmissionId} to azure via {RoutingMethod}: {Reason}",
-                submission.Id, routingMethod, escalationReason);
-            await events.PublishAsync(
-                submission,
-                "llm_queued",
-                $"{escalationReason}; escalating to cloud LLM",
-                75,
-                cancellationToken,
-                traceParent);
-            return;
-        }
-
         submission.Status = result.Status == "success"
             ? SubmissionStatus.COMPLETED
             : SubmissionStatus.FAILED;
         submission.LlmFeedback = result.FeedbackMarkdown;
         submission.TaskSolved = result.TaskSolved;
-        if (result.ConfidenceScorePercent is not null && submission.ConfidenceScorePercent is null)
-        {
-            submission.ConfidenceScorePercent = result.ConfidenceScorePercent;
-        }
-        if (!string.IsNullOrWhiteSpace(result.DiagnosisConfidence) && submission.DiagnosisConfidence is null)
-        {
-            submission.DiagnosisConfidence = result.DiagnosisConfidence;
-        }
-        if (!string.IsNullOrWhiteSpace(result.RootCauseCategory) && submission.RootCauseCategory is null)
-        {
-            submission.RootCauseCategory = result.RootCauseCategory;
-        }
         submission.ErrorMessage = result.Error;
         submission.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await database.SaveChangesAsync(cancellationToken);
@@ -187,44 +114,6 @@ public sealed class LlmResultConsumer(
         await events.PublishAsync(submission, submission.Status.ToString().ToLowerInvariant(),
             result.Status == "success" ? "Feedback is ready" : (result.Error ?? "LLM feedback failed"),
             100, cancellationToken, traceParent);
-    }
-
-    private string? GetEscalationReason(
-        string routingMethod,
-        double fallbackThreshold,
-        LlmResult result,
-        Submission submission)
-    {
-        if (result.Status != "success" || submission.LlmBackend != "local")
-        {
-            return null;
-        }
-
-        if (routingMethod == LocalLlmRouting.ConfidenceScore)
-        {
-            return result.ConfidenceScorePercent is double score && score < fallbackThreshold
-                ? $"Local confidence ({score:F1}%) below threshold ({fallbackThreshold:F1}%)"
-                : null;
-        }
-
-        if (routingMethod == LocalLlmRouting.SelfEvaluation)
-        {
-            var escalateConfidences = LocalLlmRouting.ParseConfiguredSet(configuration["LocalLlm:EscalateDiagnosisConfidence"] ?? "uncertain,guessing");
-            if (!string.IsNullOrWhiteSpace(result.DiagnosisConfidence) &&
-                escalateConfidences.Contains(result.DiagnosisConfidence.Trim().ToLowerInvariant()))
-            {
-                return $"Local self-evaluation diagnosisConfidence='{result.DiagnosisConfidence}'";
-            }
-
-            var escalateCategories = LocalLlmRouting.ParseConfiguredSet(configuration["LocalLlm:EscalateRootCauseCategories"] ?? "pointer_memory");
-            if (!string.IsNullOrWhiteSpace(result.RootCauseCategory) &&
-                escalateCategories.Contains(result.RootCauseCategory.Trim().ToLowerInvariant()))
-            {
-                return $"Local self-evaluation rootCauseCategory='{result.RootCauseCategory}'";
-            }
-        }
-
-        return null;
     }
 
     private async Task MarkSubmissionFailedAsync(

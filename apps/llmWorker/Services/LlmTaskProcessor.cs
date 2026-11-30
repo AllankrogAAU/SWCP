@@ -19,11 +19,7 @@ public sealed record LlmCompletion(
     LlmTokenUsage? TokenUsage,
     bool? TaskSolved,
     string? Target = null,
-    JsonElement? LogProbabilities = null,
-    double? ConfidenceScorePercent = null,
-    string? BackendUsed = null,
-    string? DiagnosisConfidence = null,
-    string? RootCauseCategory = null);
+    string? BackendUsed = null);
 
 public sealed class RetryableLlmException(TimeSpan retryDelay, Exception innerException)
     : Exception(innerException.Message, innerException)
@@ -39,11 +35,9 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
                     "type": "object",
                     "properties": {
                         "feedback": { "type": "string", "maxLength": 1500 },
-                        "taskSolved": { "type": ["boolean", "null"] },
-                        "rootCauseCategory": { "type": "string", "enum": ["syntax", "logic_simple", "pointer_memory", "algorithm", "none"] },
-                        "diagnosisConfidence": { "type": "string", "enum": ["certain", "likely", "uncertain", "guessing"] }
+                        "taskSolved": { "type": ["boolean", "null"] }
                     },
-                    "required": ["feedback", "taskSolved", "rootCauseCategory", "diagnosisConfidence"],
+                    "required": ["feedback", "taskSolved"],
                     "additionalProperties": false
                 }
                 """;
@@ -52,11 +46,9 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
                     "type": "object",
                     "properties": {
                         "feedback": { "type": "string", "maxLength": 300 },
-                        "taskSolved": { "type": ["boolean", "null"] },
-                        "rootCauseCategory": { "type": "string", "enum": ["syntax", "logic_simple", "pointer_memory", "algorithm", "none"] },
-                        "diagnosisConfidence": { "type": "string", "enum": ["certain", "likely", "uncertain", "guessing"] }
+                        "taskSolved": { "type": ["boolean", "null"] }
                     },
-                    "required": ["feedback", "taskSolved", "rootCauseCategory", "diagnosisConfidence"],
+                    "required": ["feedback", "taskSolved"],
                     "additionalProperties": false
                 }
                 """;
@@ -168,7 +160,6 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
             temperature = task.Parameters.Temperature,
             max_tokens = task.Parameters.MaxTokens,
             top_p = task.Parameters.TopP,
-            logprobs = true,
             presence_penalty = 0.3,
             frequency_penalty = 0.3,
             response_format = new
@@ -202,10 +193,6 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
                 ?? throw new InvalidOperationException("Local LLM returned an empty response.");
             var root = document.RootElement;
             var choice = root.GetProperty("choices")[0];
-            JsonElement? logProbabilities = choice.TryGetProperty("logprobs", out var logProbabilitiesElement) &&
-                logProbabilitiesElement.ValueKind != JsonValueKind.Null
-                    ? logProbabilitiesElement.Clone()
-                    : null;
             var isLengthFinish = choice.TryGetProperty("finish_reason", out var finishReason) && finishReason.GetString() == "length";
             var content = choice.GetProperty("message").GetProperty("content").GetString() ?? string.Empty;
             if (isLengthFinish)
@@ -222,7 +209,7 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
                     tokenUsage.GetProperty("total_tokens").GetInt32());
             }
 
-            return ParseCompletion(content, usage, task, target, logProbabilities);
+            return ParseCompletion(content, usage, task, target);
         }
     }
 
@@ -230,8 +217,7 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
         string content,
         LlmTokenUsage? usage,
         LlmTask task,
-        string? target = null,
-        JsonElement? logProbabilities = null)
+        string? target = null)
     {
         using var document = JsonDocument.Parse(content);
         var root = document.RootElement;
@@ -255,61 +241,11 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
             taskSolved = null;
         }
 
-        var diagnosisConfidence = root.TryGetProperty("diagnosisConfidence", out var confidenceElement) &&
-            confidenceElement.ValueKind == JsonValueKind.String
-                ? confidenceElement.GetString()
-                : null;
-        var rootCauseCategory = root.TryGetProperty("rootCauseCategory", out var categoryElement) &&
-            categoryElement.ValueKind == JsonValueKind.String
-                ? categoryElement.GetString()
-                : null;
-
         return new LlmCompletion(
             feedbackElement.GetString()!,
             usage,
             taskSolved,
-            target,
-            logProbabilities,
-            CalculateConfidenceScorePercent(logProbabilities),
-            DiagnosisConfidence: diagnosisConfidence,
-            RootCauseCategory: rootCauseCategory);
-    }
-
-    private static double? CalculateConfidenceScorePercent(JsonElement? logProbabilities)
-    {
-        if (logProbabilities is not JsonElement probabilities ||
-            !probabilities.TryGetProperty("content", out var content) ||
-            content.ValueKind != JsonValueKind.Array)
-        {
-            return null;
-        }
-
-        var logProbabilitySum = 0.0;
-        var tokenCount = 0;
-        foreach (var token in content.EnumerateArray())
-        {
-            if (!token.TryGetProperty("logprob", out var logProbability) ||
-                logProbability.ValueKind != JsonValueKind.Number)
-            {
-                continue;
-            }
-
-            var value = logProbability.GetDouble();
-            if (!double.IsFinite(value))
-            {
-                continue;
-            }
-
-            logProbabilitySum += value;
-            tokenCount++;
-        }
-
-        if (tokenCount == 0)
-        {
-            return null;
-        }
-
-        return Math.Clamp(Math.Exp(logProbabilitySum / tokenCount) * 100, 0, 100);
+            target);
     }
 
     private static string RecoverTruncatedJson(string content, LlmTask task)

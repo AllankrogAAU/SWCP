@@ -17,11 +17,18 @@ namespace SWCP.Tests.Component;
 public class FakeNatsTaskPublisher : NatsTaskPublisher
 {
     public List<SandboxTask> PublishedSandboxTasks { get; } = [];
+    public List<RoutingTask> PublishedRoutingTasks { get; } = [];
     public List<LlmTask> PublishedLlmTasks { get; } = [];
 
     public override Task PublishSandboxTaskAsync(SandboxTask task, CancellationToken cancellationToken, int attempt = 0)
     {
         PublishedSandboxTasks.Add(task);
+        return Task.CompletedTask;
+    }
+
+    public override Task PublishRoutingTaskAsync(RoutingTask task, CancellationToken cancellationToken, int attempt = 0)
+    {
+        PublishedRoutingTasks.Add(task);
         return Task.CompletedTask;
     }
 
@@ -32,23 +39,10 @@ public class FakeNatsTaskPublisher : NatsTaskPublisher
     }
 }
 
-public sealed class FakeSubmissionRouter : ISubmissionRouter
-{
-    public List<(string Category, string SourceCode)> Calls { get; } = [];
-    public Dictionary<string, string> Routes { get; } = new(StringComparer.OrdinalIgnoreCase);
-
-    public Task<string> RouteAsync(string category, string sourceCode, CancellationToken cancellationToken)
-    {
-        Calls.Add((category, sourceCode));
-        return Task.FromResult(Routes.GetValueOrDefault(category) ?? "azure");
-    }
-}
-
 public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
 {
     private readonly string _tempKeyDir;
     public FakeNatsTaskPublisher TaskPublisher { get; } = new();
-    public FakeSubmissionRouter SubmissionRouter { get; } = new();
     public string DatabaseName { get; } = $"TestDb_{Guid.NewGuid():N}";
 
     public CoreApiTestFixture()
@@ -85,9 +79,6 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
             services.RemoveAll<NatsTaskPublisher>();
             services.AddSingleton<NatsTaskPublisher>(TaskPublisher);
 
-            services.RemoveAll<ISubmissionRouter>();
-            services.AddSingleton<ISubmissionRouter>(SubmissionRouter);
-
             services.RemoveAll<SubmissionEvents>();
             services.AddSingleton<SubmissionEvents>(new SubmissionEvents());
 
@@ -95,6 +86,7 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
             var hostedServices = services
                 .Where(s => s.ServiceType == typeof(IHostedService) &&
                             (s.ImplementationType == typeof(SandboxResultConsumer) ||
+                             s.ImplementationType == typeof(RoutingResultConsumer) ||
                              s.ImplementationType == typeof(LlmResultConsumer) ||
                              s.ImplementationType == typeof(SubmissionProgressConsumer) ||
                              s.ImplementationType == typeof(SubmissionReconciler)))

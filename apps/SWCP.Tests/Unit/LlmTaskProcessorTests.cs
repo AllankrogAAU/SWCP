@@ -51,14 +51,13 @@ public sealed class LlmTaskProcessorTests
     }
 
     [Fact]
-    public async Task CompleteAsync_Local_ConvertsAverageLogProbabilityToPercent()
+    public async Task CompleteAsync_Local_ParsesFeedbackAndTaskSolved()
     {
         const string responseBody = """
             {
               "choices": [{
                 "finish_reason": "stop",
-                "message": { "content": "{\"feedback\":\"ok\",\"taskSolved\":null,\"rootCauseCategory\":\"syntax\",\"diagnosisConfidence\":\"certain\"}" },
-                "logprobs": { "content": [{ "token": "ok", "logprob": -0.6931471805599453 }] }
+                "message": { "content": "{\"feedback\":\"ok\",\"taskSolved\":null}" }
               }],
               "usage": { "prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2 }
             }
@@ -79,11 +78,9 @@ public sealed class LlmTaskProcessorTests
 
         var completion = await processor.CompleteAsync(task, CancellationToken.None);
 
-        Assert.NotNull(completion.ConfidenceScorePercent);
-        Assert.Equal(50, completion.ConfidenceScorePercent.Value, precision: 4);
+        Assert.Equal("ok", completion.FeedbackMarkdown);
+        Assert.Null(completion.TaskSolved);
         Assert.Equal("local", completion.BackendUsed);
-        Assert.Equal("syntax", completion.RootCauseCategory);
-        Assert.Equal("certain", completion.DiagnosisConfidence);
     }
 
     [Fact]

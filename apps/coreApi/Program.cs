@@ -74,13 +74,8 @@ builder.Services.AddSingleton<INatsJSContext>(services =>
     new NatsJSContext(services.GetRequiredService<NatsConnection>()));
 builder.Services.AddSingleton<NatsTaskPublisher>();
 builder.Services.AddSingleton<SubmissionEvents>();
-builder.Services.AddHttpClient<ISubmissionRouter, DebertaSubmissionRouter>(client =>
-{
-    client.BaseAddress = new Uri(
-        builder.Configuration["DebertaRouter:BaseUrl"] ?? "http://deberta-router:8080");
-    client.Timeout = TimeSpan.FromSeconds(30);
-});
 builder.Services.AddHostedService<SandboxResultConsumer>();
+builder.Services.AddHostedService<RoutingResultConsumer>();
 builder.Services.AddHostedService<LlmResultConsumer>();
 builder.Services.AddHostedService<SubmissionProgressConsumer>();
 builder.Services.AddHostedService<SubmissionReconciler>();

@@ -84,13 +84,6 @@ namespace coreApi.Data.Migrations
                     b.Property<DateTimeOffset>("CreatedAtUtc")
                         .HasColumnType("timestamp with time zone");
 
-                    b.Property<double?>("ConfidenceScorePercent")
-                        .HasColumnType("double precision");
-
-                    b.Property<string>("DiagnosisConfidence")
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)");
-
                     b.Property<string>("ErrorMessage")
                         .HasColumnType("text");
 
@@ -103,10 +96,6 @@ namespace coreApi.Data.Migrations
 
                     b.Property<int>("RetryCount")
                         .HasColumnType("integer");
-
-                    b.Property<string>("RootCauseCategory")
-                        .HasMaxLength(32)
-                        .HasColumnType("character varying(32)");
 
                     b.Property<string>("SandboxOutputJson")
                         .HasColumnType("jsonb");
@@ -134,7 +123,7 @@ namespace coreApi.Data.Migrations
                     b.HasIndex("AssignmentId");
 
                     b.HasIndex("Status", "UpdatedAtUtc")
-                        .HasFilter("\"Status\" IN ('PENDING', 'SANDBOX_QUEUED', 'SANDBOX_PROCESSING', 'LLM_QUEUED', 'LLM_PROCESSING')");
+                        .HasFilter("\"Status\" IN ('PENDING', 'SANDBOX_QUEUED', 'SANDBOX_PROCESSING', 'ROUTING_QUEUED', 'LLM_QUEUED', 'LLM_PROCESSING')");
 
                     b.HasIndex("UserId", "CreatedAtUtc")
                         .IsDescending(false, true);
