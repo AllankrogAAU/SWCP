@@ -20,6 +20,17 @@ jobs:
     steps:
       - uses: actions/checkout@v6
 
+      - name: Set up Python
+        if: inputs.service == 'debertaRouter'
+        uses: actions/setup-python@v6
+        with:
+          python-version: '3.12'
+
+      - name: Test DeBERTa routing helpers
+        if: inputs.service == 'debertaRouter'
+        working-directory: apps/debertaRouter
+        run: python -m unittest discover -s tests
+
       - name: Lowercase image name
         id: image
         env:

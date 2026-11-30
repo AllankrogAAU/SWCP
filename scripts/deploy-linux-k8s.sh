@@ -146,6 +146,7 @@ IMAGE_MAP["api-gateway"]="ghcr.io/allankrogaau/api-gateway:latest|apps/apiGatewa
 IMAGE_MAP["c-sandbox-worker"]="ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
 IMAGE_MAP["c-sandbox-runtime"]="ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
 IMAGE_MAP["llm-worker"]="ghcr.io/allankrogaau/llm-worker:latest|apps/llmWorker/Dockerfile|."
+IMAGE_MAP["deberta-router"]="ghcr.io/allankrogaau/deberta-router:latest|apps/debertaRouter/Dockerfile|apps/debertaRouter"
 IMAGE_MAP["frontend"]="ghcr.io/allankrogaau/frontend:latest|apps/frontend/Dockerfile|apps/frontend"
 IMAGE_MAP["postgres"]="ghcr.io/allankrogaau/postgres:latest|apps/postgres/Dockerfile|apps/postgres"
 
@@ -158,6 +159,7 @@ if [ "$TARGET_SERVICE" = "all" ]; then
     "ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
     "ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
     "ghcr.io/allankrogaau/llm-worker:latest|apps/llmWorker/Dockerfile|."
+    "ghcr.io/allankrogaau/deberta-router:latest|apps/debertaRouter/Dockerfile|apps/debertaRouter"
     "ghcr.io/allankrogaau/frontend:latest|apps/frontend/Dockerfile|apps/frontend"
     "ghcr.io/allankrogaau/postgres:latest|apps/postgres/Dockerfile|apps/postgres"
   )

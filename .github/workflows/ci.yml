@@ -39,6 +39,7 @@ jobs:
       api: ${{ steps.filter.outputs.api }}
       c-sandbox: ${{ steps.filter.outputs.c-sandbox }}
       cloudllm: ${{ steps.filter.outputs.cloudllm }}
+      deberta-router: ${{ steps.filter.outputs.deberta-router }}
       frontend: ${{ steps.filter.outputs.frontend }}
       postgres: ${{ steps.filter.outputs.postgres }}
       images: ${{ steps.images.outputs.matrix }}
@@ -52,6 +53,7 @@ jobs:
             frontend: 'apps/frontend/**'  
             api: 'apps/apiGateway/**'
             cloudllm: 'apps/llmWorker/**'
+            deberta-router: 'apps/debertaRouter/**'
             c-sandbox: 'apps/cSandbox/**'
             postgres: 'apps/postgres/**'
             docker:
@@ -59,12 +61,14 @@ jobs:
               - '**/.dockerignore'
               - 'docker-compose.yml'
               - 'docker-compose.staging.yml'
+              - 'apps/debertaRouter/**'
               - '.github/workflows/ci.yml'
       - name: Build image matrix from changed services
         id: images
         env:
           API_CHANGED: ${{ steps.filter.outputs.api }}
           CLOUDLLM_CHANGED: ${{ steps.filter.outputs.cloudllm }}
+          DEBERTA_ROUTER_CHANGED: ${{ steps.filter.outputs.deberta-router }}
           C_SANDBOX_CHANGED: ${{ steps.filter.outputs.c-sandbox }}
           FRONTEND_CHANGED: ${{ steps.filter.outputs.frontend }}
           POSTGRES_CHANGED: ${{ steps.filter.outputs.postgres }}
@@ -72,12 +76,14 @@ jobs:
           matrix=$(jq -cn \
             --arg api "$API_CHANGED" \
             --arg cloudllm "$CLOUDLLM_CHANGED" \
+            --arg deberta_router "$DEBERTA_ROUTER_CHANGED" \
             --arg c_sandbox "$C_SANDBOX_CHANGED" \
             --arg frontend "$FRONTEND_CHANGED" \
             --arg postgres "$POSTGRES_CHANGED" \
             '[
               {name: "apiGateway", changed: $api},
               {name: "llmWorker", changed: $cloudllm},
+              {name: "debertaRouter", changed: $deberta_router},
               {name: "cSandbox", changed: $c_sandbox},
               {name: "frontend", changed: $frontend},
               {name: "postgres", changed: $postgres}
@@ -151,6 +157,7 @@ jobs:
         PGADMIN_DEFAULT_PASSWORD=ci-password
         LLM_MODEL_PATH=ci-model
         LLM_MODEL_NAME=ci-model
+        DEBERTA_ROUTER_MODE=stub
         EOF
         docker compose config --quiet
     - name: Scan Dockerfiles for misconfiguration
@@ -179,6 +186,7 @@ jobs:
           PGADMIN_DEFAULT_PASSWORD=ci-password
           LLM_MODEL_PATH=ci-model
           LLM_MODEL_NAME=ci-model
+          DEBERTA_ROUTER_MODE=stub
           EOF
       - name: Start deterministic Compose stack
         run: docker compose --profile frontend --profile sandbox up --build -d --wait

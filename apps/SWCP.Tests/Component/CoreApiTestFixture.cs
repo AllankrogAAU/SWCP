@@ -32,10 +32,23 @@ public class FakeNatsTaskPublisher : NatsTaskPublisher
     }
 }
 
+public sealed class FakeSubmissionRouter : ISubmissionRouter
+{
+    public List<(string Category, string SourceCode)> Calls { get; } = [];
+    public Dictionary<string, string> Routes { get; } = new(StringComparer.OrdinalIgnoreCase);
+
+    public Task<string> RouteAsync(string category, string sourceCode, CancellationToken cancellationToken)
+    {
+        Calls.Add((category, sourceCode));
+        return Task.FromResult(Routes.GetValueOrDefault(category) ?? "azure");
+    }
+}
+
 public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
 {
     private readonly string _tempKeyDir;
     public FakeNatsTaskPublisher TaskPublisher { get; } = new();
+    public FakeSubmissionRouter SubmissionRouter { get; } = new();
     public string DatabaseName { get; } = $"TestDb_{Guid.NewGuid():N}";
 
     public CoreApiTestFixture()
@@ -71,6 +84,9 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
 
             services.RemoveAll<NatsTaskPublisher>();
             services.AddSingleton<NatsTaskPublisher>(TaskPublisher);
+
+            services.RemoveAll<ISubmissionRouter>();
+            services.AddSingleton<ISubmissionRouter>(SubmissionRouter);
 
             services.RemoveAll<SubmissionEvents>();
             services.AddSingleton<SubmissionEvents>(new SubmissionEvents());

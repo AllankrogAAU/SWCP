@@ -2,15 +2,18 @@
 
 SWCP is a prototype code-submission and LLM feedback platform. The repository
 contains the Vue frontend, stateless ASP.NET API gateway, ASP.NET Core domain
-API, JetStream-based LLM worker, Python sandbox worker, and optional local vLLM
-server.
+API, DeBERTa routing service, JetStream-based LLM worker, Python sandbox worker,
+and optional local vLLM server.
 
 ## Requirements
 
 - Docker Desktop with Linux containers and Docker Compose.
 - Node.js and npm to run the Vue frontend with Vite.
-- NVIDIA/CUDA-compatible Docker runtime and local Hugging Face model files only
-  when using `local-llm`.
+- The fine-tuned DeBERTa checkpoint at
+  `benchmarking_2/models/deberta/checkpoint-1215` for automatic submission
+  routing.
+- NVIDIA/CUDA-compatible Docker runtime and local Hugging Face LLM files only
+  when using the optional `local-llm` backend.
 
 Create the root `.env` from `.env.example` and replace the local development
 passwords. Do not commit `.env`. The Core API generates an RS256 key pair into
@@ -21,8 +24,9 @@ optional and controlled by `SEED_DEVELOPMENT_USERS`, `DEV_TEACHER_EMAIL`, and
 
 ## Run The System
 
-From the repository root, start gateway, Core API, LLM worker, sandbox worker,
-NATS JetStream, PostgreSQL, and pgAdmin:
+From the repository root, start the gateway, Core API, DeBERTa router, LLM
+worker, sandbox worker, NATS JetStream, PostgreSQL, and pgAdmin. Ensure the
+DeBERTa checkpoint is present first:
 
 ```powershell
 docker compose up -d --build
@@ -75,8 +79,12 @@ npm run test:unit -- --run
 	`POST /api/auth/login`.
 2. Load assignments through `GET /api/assignments/`.
 3. Submit source to `POST /api/submissions/` with an assignment ID and
-	`llmBackend` (`azure` or `local`). The Core API stores the submission and
-	publishes a `sandbox.tasks` JetStream task, returning `202` and its ID.
+	`llmBackend` (`azure` or `local`). The Core API routes submissions and hints
+	through the local DeBERTa classifier using the assignment's `TaskFocus` and
+	source code; the request's backend is validated but the classifier selects
+	Azure or local. The Core API stores the submission and publishes a
+	`sandbox.tasks` JetStream task, returning `202` and its ID. Run actions bypass
+	the classifier because they do not call an LLM.
 4. The trusted sandbox worker compiles and lints the submission once, then
 	runs it once for each teacher-provided test case, passing the case's stdin
 	and applying its timeout and memory limits. It publishes the per-case
@@ -143,12 +151,24 @@ the assignment's saved test cases independently.
 The `local-llm` profile starts vLLM and uses the full Hugging Face model
 directory already under `apps/localLLM/models`; it does not download weights.
 `LLM_MODEL_PATH` selects that directory and `LLM_MODEL_NAME` is the served API
-name. GPU tuning is controlled by the `VLLM_*` settings in `.env`. Select
-`llmBackend: "local"` for a submission to use this worker path.
-If `llmBackend` is `local`, start the `local-llm` profile first. Azure requests
-use the deployment configured as `AzureAIFoundry:Models:Gpt4o:Deployment`; a
-provider 404 usually indicates the configured endpoint/deployment does not
-exist or is not available in that Azure resource.
+name. GPU tuning is controlled by the `VLLM_*` settings in `.env`. When the
+router selects `local`, start the `local-llm` profile first. The
+`llmBackend` request value is retained for compatibility and validation but
+does not override the classifier's choice. Azure requests use the deployment
+configured as `AzureAIFoundry:Models:Gpt4o:Deployment`; a provider 404 usually
+indicates the configured endpoint/deployment does not exist or is not available
+in that Azure resource.
+
+## DeBERTa Routing
+
+The `deberta-router` service loads the fine-tuned sequence classifier from
+`benchmarking_2/models/deberta/checkpoint-1215`. Its input is the assignment's
+`TaskFocus`, a newline, and the submitted source code. Class `0` routes to
+Azure; class `1` routes to the local LLM. The checkpoint files are ignored by
+Git, so copy the complete model/tokenizer checkpoint into that directory before
+starting the Compose stack. Submissions and hints return `503` if the router is
+unavailable; run actions do not use it. Inputs are truncated to the checkpoint's
+configured maximum sequence length.
 
 ## Validate Builds
 
