@@ -50,7 +50,6 @@ COPY sandbox ./sandbox
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    SANDBOX_BACKEND=runsc \
     SANDBOX_ROOTFS_PATH=/opt/sandbox-rootfs
 
 CMD ["python", "worker.py"]

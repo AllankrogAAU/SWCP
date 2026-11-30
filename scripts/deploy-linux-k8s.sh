@@ -144,7 +144,6 @@ declare -A IMAGE_MAP
 IMAGE_MAP["core-api"]="ghcr.io/allankrogaau/core-api:latest|apps/coreApi/Dockerfile|."
 IMAGE_MAP["api-gateway"]="ghcr.io/allankrogaau/api-gateway:latest|apps/apiGateway/Dockerfile|."
 IMAGE_MAP["c-sandbox-worker"]="ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
-IMAGE_MAP["c-sandbox-runtime"]="ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
 IMAGE_MAP["llm-worker"]="ghcr.io/allankrogaau/llm-worker:latest|apps/llmWorker/Dockerfile|."
 IMAGE_MAP["deberta-router"]="ghcr.io/allankrogaau/deberta-router:latest|apps/debertaRouter/Dockerfile|apps/debertaRouter"
 IMAGE_MAP["frontend"]="ghcr.io/allankrogaau/frontend:latest|apps/frontend/Dockerfile|apps/frontend"
@@ -157,7 +156,6 @@ if [ "$TARGET_SERVICE" = "all" ]; then
     "ghcr.io/allankrogaau/core-api:latest|apps/coreApi/Dockerfile|."
     "ghcr.io/allankrogaau/api-gateway:latest|apps/apiGateway/Dockerfile|."
     "ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
-    "ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
     "ghcr.io/allankrogaau/llm-worker:latest|apps/llmWorker/Dockerfile|."
     "ghcr.io/allankrogaau/deberta-router:latest|apps/debertaRouter/Dockerfile|apps/debertaRouter"
     "ghcr.io/allankrogaau/frontend:latest|apps/frontend/Dockerfile|apps/frontend"
@@ -166,7 +164,6 @@ if [ "$TARGET_SERVICE" = "all" ]; then
 elif [ "$TARGET_SERVICE" = "c-sandbox" ]; then
   images_to_build=(
     "ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
-    "ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
   )
 elif [ "$TARGET_SERVICE" = "vllm" ]; then
   images_to_build=()
@@ -416,9 +413,7 @@ if [ "$TARGET_SERVICE" = "all" ]; then
     kubectl rollout restart deployment/vllm-overflow -n swcp
     VLLM_RESTARTED=1
   fi
-elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ] || [ "$TARGET_SERVICE" = "c-sandbox-runtime" ]; then
-  echo "Killing existing warm sandbox pods in swcp-sandbox..."
-  kubectl delete pods -n swcp-sandbox --all --grace-period=0 --force >/dev/null 2>&1 || true
+elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ]; then
   echo "Restarting deployment/c-sandbox..."
   kubectl rollout restart deployment/c-sandbox -n swcp
 elif [ "$TARGET_SERVICE" = "vllm" ]; then
@@ -443,7 +438,7 @@ if [ "$TARGET_SERVICE" = "all" ]; then
     kubectl rollout status deployment/vllm -n swcp --timeout=300s
     kubectl rollout status deployment/vllm-overflow -n swcp --timeout=300s
   fi
-elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ] || [ "$TARGET_SERVICE" = "c-sandbox-runtime" ]; then
+elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ]; then
   kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s
 elif [ "$TARGET_SERVICE" = "vllm" ]; then
   kubectl rollout status deployment/llm-worker -n swcp --timeout=120s

@@ -132,7 +132,6 @@ images=(
   "ghcr.io/allankrogaau/core-api:latest|apps/coreApi/Dockerfile|."
   "ghcr.io/allankrogaau/api-gateway:latest|apps/apiGateway/Dockerfile|."
   "ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
-  "ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
   "ghcr.io/allankrogaau/llm-worker:latest|apps/llmWorker/Dockerfile|."
   "ghcr.io/allankrogaau/deberta-router:latest|apps/debertaRouter/Dockerfile|apps/debertaRouter"
   "ghcr.io/allankrogaau/frontend:latest|apps/frontend/Dockerfile|apps/frontend"
