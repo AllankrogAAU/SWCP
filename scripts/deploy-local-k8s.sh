@@ -22,6 +22,7 @@ docker build -t ghcr.io/allankrogaau/api-gateway:latest -f apps/apiGateway/Docke
 docker build -t ghcr.io/allankrogaau/c-sandbox-worker:latest -f apps/cSandbox/Dockerfile.worker apps/cSandbox
 docker build -t ghcr.io/allankrogaau/c-sandbox-runtime:latest -f apps/cSandbox/Dockerfile apps/cSandbox
 docker build -t ghcr.io/allankrogaau/llm-worker:latest -f apps/llmWorker/Dockerfile .
+docker build -t ghcr.io/allankrogaau/deberta-router:latest -f apps/debertaRouter/Dockerfile apps/debertaRouter
 docker build -t ghcr.io/allankrogaau/frontend:latest -f apps/frontend/Dockerfile apps/frontend
 docker build -t ghcr.io/allankrogaau/postgres:latest -f apps/postgres/Dockerfile apps/postgres
 

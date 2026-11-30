@@ -40,6 +40,23 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  deberta-router:
+    build:
+      context: ./apps/debertaRouter
+      dockerfile: Dockerfile
+    environment:
+      DEBERTA_MODEL_PATH: ${DEBERTA_MODEL_PATH:-/models/checkpoint-1215}
+      DEBERTA_ROUTER_MODE: ${DEBERTA_ROUTER_MODE:-model}
+    volumes:
+      - ./benchmarking_2/models/deberta/checkpoint-1215:/models/checkpoint-1215:ro
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/healthz')"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+
   core-api:
     build:
       context: .
@@ -52,6 +69,7 @@ services:
       Jwt__PublicKeyDirectory: /public
       Jwt__Issuer: SWCP.CoreApi
       Jwt__Audience: SWCP.Client
+      DebertaRouter__BaseUrl: http://deberta-router:8080
       SeedDevelopmentUsers: ${SEED_DEVELOPMENT_USERS:-false}
       DevelopmentUsers__TeacherUsername: ${DEV_TEACHER_USERNAME:-${DEV_TEACHER_EMAIL:-}}
       DevelopmentUsers__TeacherPassword: ${DEV_TEACHER_PASSWORD:-}
@@ -65,6 +83,8 @@ services:
       - jwt-public:/public
     depends_on:
       nats:
+        condition: service_healthy
+      deberta-router:
         condition: service_healthy
       db:
         condition: service_healthy

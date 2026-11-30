@@ -39,6 +39,11 @@ bash scripts/deploy-local-k8s.sh
 
 The script installs metrics-server and ingress-nginx, builds all images locally, creates a `standard` storage class if the cluster lacks one, applies every manifest in `k8s/`, and waits for c-sandbox. The first run takes several minutes because of the image builds.
 
+The DeBERTa router also needs the checkpoint at
+`/home/test/SWCP/benchmarking_2/models/deberta/checkpoint-1215` on the
+Kubernetes control-plane node. The checkpoint is intentionally excluded from
+Git and is mounted read-only into the router pod.
+
 When it finishes, open http://swcp.local.
 
 Run the script again after code changes to rebuild the images. Then restart the affected deployment so pods pick up the new image:
@@ -71,7 +76,7 @@ This single command, run inside the WSL distro as root, will:
 
 - install k3s (a lightweight Kubernetes distribution with its own bundled containerd), if not already installed;
 - install and verify `runsc` (gVisor) and register it as a containerd/Kubernetes runtime, then label the node `swcp.io/gvisor=true`;
-- build all 7 service images with `docker build` and import them straight into k3s's containerd (no registry needed);
+- build all 8 service images with `docker build` and import them straight into k3s's containerd (no registry needed);
 - install metrics-server and ingress-nginx, and apply every manifest in `k8s/`;
 - patch the LLM worker's secret from your local `.env` and wait for the c-sandbox rollout to finish.
 

@@ -40,7 +40,7 @@ const busyAction = ref<'hint' | 'run' | 'submit' | null>(null)
 const error = ref('')
 const terminalOutput = ref('')
 const status = ref<SubmissionStatus | ''>('')
-const backend = ref<LlmBackend>('azure')
+const backend: LlmBackend = 'azure'
 const username = ref('')
 const password = ref('')
 const authMode = ref<'login' | 'register'>('login')
@@ -268,7 +268,7 @@ async function requestFeedback() {
   terminalOutput.value = ''
   status.value = 'PENDING'
   try {
-    const accepted = await submitSource(selected.value.id, code.value, backend.value)
+    const accepted = await submitSource(selected.value.id, code.value, backend)
     trackSubmission(accepted)
   } catch (cause) {
     if (!resumeIfConflict(cause)) {
@@ -284,7 +284,7 @@ async function requestCodeHint() {
   error.value = ''
   feedback.value = ''
   try {
-    const accepted = await requestHint(selected.value.id, code.value, backend.value)
+    const accepted = await requestHint(selected.value.id, code.value, backend)
     trackSubmission(accepted)
   } catch (cause) {
     if (!resumeIfConflict(cause)) {
@@ -304,7 +304,7 @@ async function runCode() {
     const accepted = await runSource(
       selected.value.id,
       code.value,
-      backend.value,
+      backend,
       standardInput.value,
     )
     trackSubmission(accepted)
@@ -460,17 +460,9 @@ onBeforeUnmount(() => {
                 </v-card-text>
               </v-card>
 
-              <v-select
-                v-model="backend"
-                :items="[
-                  { title: 'Azure AI Foundry', value: 'azure' },
-                  { title: 'Local vLLM', value: 'local' },
-                ]"
-                label="Feedback model"
-                item-title="title"
-                item-value="value"
-                class="backend-select"
-              />
+              <v-alert type="info" variant="tonal" density="compact" class="mb-2">
+                The feedback model is selected automatically from the assignment focus and your code.
+              </v-alert>
 
               <v-row class="mt-2">
                 <v-col cols="12" md="7">
@@ -518,7 +510,4 @@ onBeforeUnmount(() => {
   margin: 10vh auto;
 }
 
-.backend-select {
-  max-width: 320px;
-}
 </style>
