@@ -106,8 +106,8 @@ spec:
                 name: api-gateway-config
           resources:
             requests:
-              cpu: 250m
-              memory: 256Mi
+              cpu: 100m
+              memory: 128Mi
             limits:
               cpu: "1"
               memory: 512Mi

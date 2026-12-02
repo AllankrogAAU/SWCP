@@ -94,7 +94,7 @@ spec:
     kind: Deployment
     name: c-sandbox
   minReplicaCount: 2
-  maxReplicaCount: 20
+  maxReplicaCount: 16
   cooldownPeriod: 120
   pollingInterval: 5
   advanced:

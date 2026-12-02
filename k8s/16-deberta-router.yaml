@@ -46,8 +46,8 @@ spec:
           resources:
             requests:
               nvidia.com/gpu: "1"
-              cpu: 250m
-              memory: 1536Mi
+              cpu: 400m
+              memory: 1792Mi
             limits:
               nvidia.com/gpu: "1"
               cpu: "2"
