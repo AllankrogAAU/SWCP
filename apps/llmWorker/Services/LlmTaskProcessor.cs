@@ -71,6 +71,25 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
 
     private async Task<LlmCompletion> CompleteAzureAsync(LlmTask task, CancellationToken cancellationToken)
     {
+        if (configuration.GetValue<bool>("AzureAIFoundry:MockEnabled"))
+        {
+            var delayMs = ComputeAzureMockDelayMs(configuration);
+            if (delayMs > 0)
+            {
+                await Task.Delay(delayMs, cancellationToken);
+            }
+
+            var solved = task.EvaluationMode == "submit" && !task.SandboxFailed ? true : (bool?)null;
+            const string mockFeedback =
+                "Review the compiler and test diagnostics carefully to verify edge-case handling, loop bounds, and variable initialization. " +
+                "Compare your actual output against the expected output step by step to locate the discrepancy and fix the underlying logic.";
+            return new LlmCompletion(
+                mockFeedback,
+                new LlmTokenUsage(320, 65, 385),
+                solved,
+                "azure");
+        }
+
         var modelKey = configuration["AzureAIFoundry:DefaultModel"] ?? "Gpt6Sol";
         var (client, deployment) = _azureClients.GetOrAdd(modelKey, key =>
         {
@@ -413,5 +432,35 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
         }
 
         return (int)Math.Ceiling(total);
+    }
+
+    public static int ComputeAzureMockDelayMs(IConfiguration configuration)
+    {
+        // Fitted to 620 valid GPT-6-sol Azure API calls (log-mean=7.8001 -> ~2441 ms, sigma=0.2603, observed range 1434..5974 ms).
+        var logMean = configuration.GetValue<double?>("AzureAIFoundry:MockLogMean") ?? 7.8001;
+        var logStdDev = Math.Max(0.0, configuration.GetValue<double?>("AzureAIFoundry:MockLogStdDev") ?? 0.2603);
+        var minMs = Math.Max(0, configuration.GetValue<int?>("AzureAIFoundry:MockMinMs") ?? 1400);
+        var maxMs = Math.Max(minMs, configuration.GetValue<int?>("AzureAIFoundry:MockMaxMs") ?? 6000);
+
+        double sample;
+        if (logStdDev <= 0.0)
+        {
+            sample = Math.Exp(logMean);
+        }
+        else
+        {
+            var u1 = 1.0 - Random.Shared.NextDouble();
+            var u2 = 1.0 - Random.Shared.NextDouble();
+            var z = Math.Sqrt(-2.0 * Math.Log(u1)) * Math.Sin(2.0 * Math.PI * u2);
+            sample = Math.Exp(logMean + logStdDev * z);
+        }
+
+        if (!double.IsFinite(sample))
+        {
+            return maxMs;
+        }
+
+        var rounded = (int)Math.Round(sample);
+        return Math.Clamp(rounded, minMs, maxMs);
     }
 }

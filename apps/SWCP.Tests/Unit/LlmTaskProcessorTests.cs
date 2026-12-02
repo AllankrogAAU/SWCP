@@ -190,5 +190,56 @@ public sealed class LlmTaskProcessorTests
         Assert.Equal("overflow_fallback", fallbackResult.Target);
         Assert.Equal("from-primary", fallbackResult.FeedbackMarkdown);
     }
+
+    [Fact]
+    public async Task CompleteAsync_AzureMockEnabled_ReturnsPayloadAndLognormalBounds()
+    {
+        var config = new ConfigurationBuilder()
+            .AddInMemoryCollection(new Dictionary<string, string?>
+            {
+                ["AzureAIFoundry:MockEnabled"] = "true",
+                ["AzureAIFoundry:MockLogMean"] = "0.6931",
+                ["AzureAIFoundry:MockLogStdDev"] = "0.25",
+                ["AzureAIFoundry:MockMinMs"] = "1",
+                ["AzureAIFoundry:MockMaxMs"] = "5"
+            })
+            .Build();
+        var processor = new LlmTaskProcessor(config, new StubHttpClientFactory());
+
+        var submitTask = new LlmTask(
+            Guid.NewGuid(),
+            "azure",
+            "system prompt",
+            "user prompt",
+            new LlmInferenceParameters(0.2, 100, 1.0),
+            EvaluationMode: "submit",
+            SandboxFailed: false);
+
+        var submitResult = await processor.CompleteAsync(submitTask, CancellationToken.None);
+        Assert.Equal("azure", submitResult.BackendUsed);
+        Assert.Equal("azure", submitResult.Target);
+        Assert.True(submitResult.TaskSolved);
+        Assert.False(string.IsNullOrWhiteSpace(submitResult.FeedbackMarkdown));
+        Assert.NotNull(submitResult.TokenUsage);
+        Assert.True(submitResult.TokenUsage!.CompletionTokens > 0);
+
+        var hintTask = submitTask with { EvaluationMode = "hint" };
+        var hintResult = await processor.CompleteAsync(hintTask, CancellationToken.None);
+        Assert.Null(hintResult.TaskSolved);
+    }
+
+    [Fact]
+    public void ComputeAzureMockDelayMs_DefaultLognormal_ProducesBoundedVariableDelays()
+    {
+        var config = new ConfigurationBuilder().Build();
+        var samples = Enumerable.Range(0, 200)
+            .Select(_ => LlmTaskProcessor.ComputeAzureMockDelayMs(config))
+            .ToArray();
+
+        Assert.All(samples, ms => Assert.InRange(ms, 1400, 6000));
+        Assert.True(samples.Distinct().Count() > 20);
+        var mean = samples.Average();
+        Assert.InRange(mean, 2000, 3200);
+    }
 }
 

@@ -17,6 +17,8 @@ mkdir -p "$ROOT/benchmarks/results"
 
 # Parse script-level options while preserving python CLI args
 IS_MOCK_SUITE=0
+IS_AZURE_MOCK_SUITE=0
+AZURE_MOCK_DISABLED=0
 IS_RUN_CMD=0
 HAS_HELP=0
 SKIP_WORKER_COOLDOWN="${SKIP_WORKER_COOLDOWN:-0}"
@@ -34,6 +36,16 @@ while [ "$idx" -lt "$argc" ]; do
   case "$arg" in
     --skip-worker-cooldown)
       SKIP_WORKER_COOLDOWN=1
+      idx=$((idx + 1))
+      continue
+      ;;
+    --mock-azure)
+      IS_AZURE_MOCK_SUITE=1
+      idx=$((idx + 1))
+      continue
+      ;;
+    --no-mock-azure)
+      AZURE_MOCK_DISABLED=1
       idx=$((idx + 1))
       continue
       ;;
@@ -74,6 +86,9 @@ while [ "$idx" -lt "$argc" ]; do
     obj2_infinite_gpu|infinite_gpu|--mock-llm)
       IS_MOCK_SUITE=1
       ;;
+    sla_curve|obj4_sla_curve|obj1_bottleneck|--suite=sla_curve|--suite=obj4_sla_curve|--suite=obj1_bottleneck)
+      IS_AZURE_MOCK_SUITE=1
+      ;;
   esac
   CONTAINER_ARGS+=("$arg")
   idx=$((idx + 1))
@@ -93,16 +108,27 @@ fi
 DRAIN_TIMEOUT="${DRAIN_TIMEOUT:-90}"
 WORKER_COOLDOWN_TIMEOUT="${WORKER_COOLDOWN_TIMEOUT:-360}"
 MOCK_ACTIVE=0
+AZURE_MOCK_ACTIVE=0
+if [ "$AZURE_MOCK_DISABLED" -eq 1 ]; then
+  IS_AZURE_MOCK_SUITE=0
+fi
 
 cleanup_mock() {
-  if [ "$MOCK_ACTIVE" -eq 1 ]; then
+  if [ "$MOCK_ACTIVE" -eq 1 ] || [ "$AZURE_MOCK_ACTIVE" -eq 1 ]; then
     echo ""
-    echo "=== Restoring 2-Node Local LLM Mode (MockEnabled=false, MaxConcurrent=$RESTORE_SEQS, OverflowThreshold=$RESTORE_THRESHOLD, MaxAckPending=$RESTORE_MAX_ACK) ==="
+    echo "=== Restoring Cluster LLM Mode ==="
+    RESTORE_PATCH=""
+    if [ "$MOCK_ACTIVE" -eq 1 ]; then
+      RESTORE_PATCH+="\"LocalLlm__MockEnabled\":\"false\",\"LocalLlm__OverflowBaseUrl\":\"$RESTORE_OVERFLOW_URL\",\"LocalLlm__PrimaryMaxConcurrent\":\"$RESTORE_THRESHOLD\",\"LocalLlm__MaxConcurrent\":\"$RESTORE_SEQS\",\"LocalLlm__MaxAckPending\":\"$RESTORE_MAX_ACK\","
+    fi
+    if [ "$AZURE_MOCK_ACTIVE" -eq 1 ]; then
+      RESTORE_PATCH+="\"AzureAIFoundry__MockEnabled\":\"false\","
+    fi
     run_kubectl patch configmap llm-worker-config -n swcp --type=merge \
-      -p "{\"data\":{\"LocalLlm__MockEnabled\":\"false\",\"LocalLlm__OverflowBaseUrl\":\"$RESTORE_OVERFLOW_URL\",\"LocalLlm__PrimaryMaxConcurrent\":\"$RESTORE_THRESHOLD\",\"LocalLlm__MaxConcurrent\":\"$RESTORE_SEQS\",\"LocalLlm__MaxAckPending\":\"$RESTORE_MAX_ACK\"}}" || true
+      -p "{\"data\":{${RESTORE_PATCH%,}}}" || true
     run_kubectl rollout restart deployment/llm-worker -n swcp || true
     run_kubectl rollout status deployment/llm-worker -n swcp --timeout=120s || true
-    echo "✓ Restored local LLM mode on cluster."
+    echo "✓ Restored LLM worker mode on cluster."
 
     echo "=== Running Warmup Submissions (3 requests) after rollout ==="
     docker run --rm $DOCKER_TTY \
@@ -137,15 +163,37 @@ if [ -t 0 ]; then
   DOCKER_TTY="-it"
 fi
 
-if [ "$IS_MOCK_SUITE" -eq 1 ]; then
-  MOCK_ACTIVE=1
-  echo ""
-  echo "=== Enabling Infinite GPU (Mock LLM) Mode on Cluster ==="
-  run_kubectl patch configmap llm-worker-config -n swcp --type=merge \
-    -p '{"data":{"LocalLlm__MockEnabled":"true","LocalLlm__MockLatencyMs":"5","LocalLlm__MaxConcurrent":"64","LocalLlm__MaxAckPending":"128"}}'
+if [ "$IS_MOCK_SUITE" -eq 1 ] || [ "$IS_AZURE_MOCK_SUITE" -eq 1 ]; then
+  LLM_PATCH=""
+  if [ "$IS_MOCK_SUITE" -eq 1 ]; then
+    MOCK_ACTIVE=1
+    echo ""
+    echo "=== Enabling Infinite GPU (Mock LLM) Mode on Cluster ==="
+    LLM_PATCH+='"LocalLlm__MockEnabled":"true","LocalLlm__MockLatencyMs":"5","LocalLlm__MaxConcurrent":"64","LocalLlm__MaxAckPending":"128",'
+  fi
+  if [ "$IS_AZURE_MOCK_SUITE" -eq 1 ]; then
+    AZURE_MOCK_ACTIVE=1
+    echo ""
+    echo "=== Ensuring DeBERTa Routing Is Active (Clearing Routing__ForceTarget) ==="
+    CURRENT_FORCE=$(run_kubectl get configmap core-api-config -n swcp -o jsonpath='{.data.Routing__ForceTarget}' 2>/dev/null || true)
+    POD_FORCE=$(run_kubectl exec deployment/core-api -n swcp -- sh -c 'printf %s "${Routing__ForceTarget:-}"' 2>/dev/null || true)
+    if [ -n "$CURRENT_FORCE" ] || [ -n "$POD_FORCE" ]; then
+      run_kubectl patch configmap core-api-config -n swcp --type=merge -p '{"data":{"Routing__ForceTarget":""}}'
+      run_kubectl rollout restart deployment/core-api -n swcp
+      run_kubectl rollout status deployment/core-api -n swcp --timeout=120s
+      echo "✓ Cleared Routing__ForceTarget and restarted core-api."
+    else
+      echo "✓ Routing__ForceTarget is already inactive on core-api."
+    fi
+
+    echo "=== Enabling LogNormal Simulated Azure Mode on Cluster (mu=7.8001, sigma=0.2603, 1400..6000 ms) ==="
+    LLM_PATCH+='"AzureAIFoundry__MockEnabled":"true","AzureAIFoundry__MockLogMean":"7.8001","AzureAIFoundry__MockLogStdDev":"0.2603","AzureAIFoundry__MockMinMs":"1400","AzureAIFoundry__MockMaxMs":"6000",'
+  fi
+
+  run_kubectl patch configmap llm-worker-config -n swcp --type=merge -p "{\"data\":{${LLM_PATCH%,}}}"
   run_kubectl rollout restart deployment/llm-worker -n swcp
   run_kubectl rollout status deployment/llm-worker -n swcp --timeout=120s
-  echo "✓ Infinite GPU (Mock LLM) mode active."
+  echo "✓ Mock LLM settings active on llm-worker."
 
   echo "=== Running Warmup Submissions (3 requests) after rollout ==="
   docker run --rm $DOCKER_TTY \
