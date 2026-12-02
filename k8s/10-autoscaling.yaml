@@ -18,7 +18,7 @@ spec:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 40
+          averageUtilization: 25
     - type: Resource
       resource:
         name: memory
@@ -59,7 +59,7 @@ spec:
         name: cpu
         target:
           type: Utilization
-          averageUtilization: 40
+          averageUtilization: 25
     - type: Resource
       resource:
         name: memory

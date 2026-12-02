@@ -502,9 +502,9 @@ def plot_obj3_vllm_tuning_matrix(
             "peak_kv_cache_pct": 45.0,
         }])
 
-    x_col = "mean_tok_per_s" if "mean_tok_per_s" in sum_df and sum_df["mean_tok_per_s"].max() > 0 else "achieved_throughput_per_min"
+    x_col = "achieved_throughput_per_min"
     x_vals = sum_df.get(x_col, pd.Series([10.0] * len(sum_df))).fillna(0.0)
-    x_label = "Mean Token Generation Throughput (tokens/s)" if x_col == "mean_tok_per_s" else "Achieved Throughput (submissions/min)"
+    x_label = "Achieved Throughput (submissions/min)"
 
     p95_s = (sum_df.get("p95_e2e_ms", pd.Series([3000.0] * len(sum_df))).fillna(3000.0)) / 1000.0
     label_col = "config_label" if "config_label" in sum_df else ("hardware_tag" if "hardware_tag" in sum_df else "step_label")
@@ -517,6 +517,8 @@ def plot_obj3_vllm_tuning_matrix(
         s=np.clip(kv_pct * 6 + 80, 80, 600),
         c=kv_pct,
         cmap="coolwarm",
+        vmin=0.0,
+        vmax=100.0,
         alpha=0.88,
         edgecolors="black",
         linewidth=1.2,
