@@ -253,6 +253,21 @@ function Wait-WorkerBaseline {
     }
 }
 
+function Sync-LiveVllmMetadataEnv {
+    $raw = (Invoke-KubectlCapture get configmap vllm-config -n swcp -o 'jsonpath={.data.LLM_MODEL_NAME}|{.data.VLLM_GPU_MEMORY_UTILIZATION}|{.data.VLLM_MAX_NUM_SEQS}|{.data.VLLM_KV_CACHE_DTYPE}')
+    $parts = if ($raw) { $raw.Trim() -split '\|' } else { @('', '', '', '') }
+    $modelName = if ($parts.Count -ge 1 -and $parts[0]) { $parts[0].Trim() } else { Get-RemoteEnvVar "LLM_MODEL_NAME" "qwen3-14b-awq" }
+    $gpuMem = if ($parts.Count -ge 2 -and $parts[1]) { $parts[1].Trim() } else { Get-RemoteEnvVar "VLLM_GPU_MEMORY_UTILIZATION" "0.86" }
+    $maxSeqs = if ($parts.Count -ge 3 -and $parts[2]) { $parts[2].Trim() } else { Get-RemoteEnvVar "VLLM_MAX_NUM_SEQS" "24" }
+    $kvDtype = if ($parts.Count -ge 4 -and $parts[3]) { $parts[3].Trim() } else { Get-RemoteEnvVar "VLLM_KV_CACHE_DTYPE" "fp8" }
+
+    if ($modelName) { $env:LLM_MODEL_NAME = $modelName }
+    if ($gpuMem) { $env:VLLM_GPU_MEMORY_UTILIZATION = $gpuMem }
+    if ($maxSeqs) { $env:VLLM_MAX_NUM_SEQS = $maxSeqs }
+    if ($kvDtype) { $env:VLLM_KV_CACHE_DTYPE = $kvDtype }
+    Write-Host "[OK] Live vLLM config: model=$env:LLM_MODEL_NAME, mem=$env:VLLM_GPU_MEMORY_UTILIZATION, seqs=$env:VLLM_MAX_NUM_SEQS, kv=$env:VLLM_KV_CACHE_DTYPE" -ForegroundColor Green
+}
+
 function Invoke-BenchmarkCli {
     $CliArgs = @($args)
     $py = "py"

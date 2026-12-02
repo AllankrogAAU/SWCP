@@ -8,6 +8,7 @@ import base64
 import datetime
 import json
 import logging
+import os
 import re
 import sqlite3
 import sys
@@ -254,6 +255,24 @@ def _store_submission_and_step_metrics(
         })
 
 
+def _resolve_vllm_metadata(args: argparse.Namespace | None = None) -> dict[str, Any]:
+    """Resolve active vLLM model and engine settings from CLI flags or cluster env."""
+    raw_model = (getattr(args, "llm_model", None) if args else None) or os.getenv("LLM_MODEL_NAME") or "qwen3-14b-awq"
+    raw_mem = getattr(args, "vllm_gpu_mem", None) if args else None
+    if raw_mem is None:
+        raw_mem = os.getenv("VLLM_GPU_MEMORY_UTILIZATION")
+    raw_seqs = getattr(args, "vllm_max_seqs", None) if args else None
+    if raw_seqs is None:
+        raw_seqs = os.getenv("VLLM_MAX_NUM_SEQS")
+    raw_kv = (getattr(args, "vllm_kv_cache_dtype", None) if args else None) or os.getenv("VLLM_KV_CACHE_DTYPE") or "fp8"
+    return {
+        "llm_model": str(raw_model).strip(),
+        "vllm_gpu_mem_util": float(raw_mem if raw_mem not in (None, "") else 0.86),
+        "vllm_max_num_seqs": int(raw_seqs if raw_seqs not in (None, "") else 24),
+        "vllm_kv_cache_dtype": str(raw_kv).strip(),
+    }
+
+
 async def _run_smoke_test(config: BenchmarkConfig) -> int:
     console.print("[bold cyan]=== SWCP Benchmark Smoke Test ===[/bold cyan]")
     now_str = datetime.datetime.now().astimezone().strftime("%Y-%m-%d_%H-%M-%S")
@@ -274,6 +293,7 @@ async def _run_smoke_test(config: BenchmarkConfig) -> int:
     assignment_map = await seeder.resolve_assignment_map(tokens[0])
     console.print(f"[green]✓ Authenticated with {len(tokens)} virtual users on assignment {assignment_id}[/green]")
 
+    vllm_meta = _resolve_vllm_metadata()
     start_epoch = time.time()
     start_utc = datetime.datetime.now(datetime.timezone.utc).isoformat()
     storage.insert_run({
@@ -282,10 +302,7 @@ async def _run_smoke_test(config: BenchmarkConfig) -> int:
         "hardware_tag": config.hardware_tag,
         "started_at_utc": start_utc,
         "ended_at_utc": None,
-        "llm_model": "qwen2.5-coder-14b-instruct-awq",
-        "vllm_gpu_mem_util": 0.80,
-        "vllm_max_num_seqs": 4,
-        "vllm_kv_cache_dtype": "auto",
+        **vllm_meta,
         "mock_llm_enabled": 0 if not config.mock_llm_enabled else 1,
         "arrival_mode": "smoke",
         "target_rate_per_min": 2.0,
@@ -367,8 +384,7 @@ async def _run_benchmark(config: BenchmarkConfig, args: argparse.Namespace) -> i
     assignment_map = await seeder.resolve_assignment_map(tokens[0])
     console.print(f"[green]✓ Authenticated with {len(tokens)} virtual users[/green]")
 
-    vllm_gpu_mem = float(getattr(args, "vllm_gpu_mem", None) or 0.80)
-    vllm_max_seqs = int(getattr(args, "vllm_max_seqs", None) or 4)
+    vllm_meta = _resolve_vllm_metadata(args)
     sweep_id = getattr(args, "sweep_id", None) or ""
     skip_plots = bool(getattr(args, "skip_plots", False) or sweep_id)
 
@@ -384,10 +400,7 @@ async def _run_benchmark(config: BenchmarkConfig, args: argparse.Namespace) -> i
         "hardware_tag": config.hardware_tag,
         "started_at_utc": start_utc,
         "ended_at_utc": None,
-        "llm_model": "qwen2.5-coder-14b-instruct-awq",
-        "vllm_gpu_mem_util": vllm_gpu_mem,
-        "vllm_max_num_seqs": vllm_max_seqs,
-        "vllm_kv_cache_dtype": "auto",
+        **vllm_meta,
         "mock_llm_enabled": 1 if config.mock_llm_enabled else 0,
         "arrival_mode": args.arrival_mode,
         "target_rate_per_min": 0.0,
@@ -683,8 +696,10 @@ def main() -> None:
     run_parser.add_argument("--warmup", dest="warmup", action="store_true", default=None, help="Send 3 warmup requests before run")
     run_parser.add_argument("--no-warmup", dest="warmup", action="store_false", help="Skip pre-run warmup requests")
     run_parser.add_argument("--cold-start", action="store_true", help="Flag if testing cold start from min replicas")
-    run_parser.add_argument("--vllm-gpu-mem", type=float, default=0.88, help="Configured VLLM_GPU_MEMORY_UTILIZATION")
-    run_parser.add_argument("--vllm-max-seqs", type=int, default=4, help="Configured VLLM_MAX_NUM_SEQS")
+    run_parser.add_argument("--llm-model", default=None, help="Active LLM model name (defaults to LLM_MODEL_NAME env var)")
+    run_parser.add_argument("--vllm-gpu-mem", type=float, default=None, help="Configured VLLM_GPU_MEMORY_UTILIZATION")
+    run_parser.add_argument("--vllm-max-seqs", type=int, default=None, help="Configured VLLM_MAX_NUM_SEQS")
+    run_parser.add_argument("--vllm-kv-cache-dtype", default=None, help="Configured VLLM_KV_CACHE_DTYPE")
     run_parser.add_argument("--sweep-id", default="", help="Group ID for a multi-point parameter sweep")
     run_parser.add_argument("--skip-plots", action="store_true", help="Record to SQLite only without per-run plots")
 

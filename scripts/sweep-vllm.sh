@@ -169,6 +169,7 @@ trap on_exit EXIT INT TERM
 init_local_kubeconfig
 setup_monitoring_endpoints
 measure_inter_node_rtt
+sync_live_vllm_metadata_env
 
 echo "=== Building SWCP Benchmark Container (swcp-benchmarks:latest) ==="
 docker build -t swcp-benchmarks:latest -f benchmarks/Dockerfile benchmarks/
@@ -184,6 +185,10 @@ run_in_container() {
     ${PROMETHEUS_URL:+-e PROMETHEUS_URL="$PROMETHEUS_URL"} \
     ${LOKI_URL:+-e LOKI_URL="$LOKI_URL"} \
     ${INTER_NODE_RTT_MS:+-e INTER_NODE_RTT_MS="$INTER_NODE_RTT_MS"} \
+    ${LLM_MODEL_NAME:+-e LLM_MODEL_NAME="$LLM_MODEL_NAME"} \
+    ${VLLM_GPU_MEMORY_UTILIZATION:+-e VLLM_GPU_MEMORY_UTILIZATION="$VLLM_GPU_MEMORY_UTILIZATION"} \
+    ${VLLM_MAX_NUM_SEQS:+-e VLLM_MAX_NUM_SEQS="$VLLM_MAX_NUM_SEQS"} \
+    ${VLLM_KV_CACHE_DTYPE:+-e VLLM_KV_CACHE_DTYPE="$VLLM_KV_CACHE_DTYPE"} \
     -v "$ROOT/benchmarks/results:/app/results" \
     swcp-benchmarks:latest "$@"
 }

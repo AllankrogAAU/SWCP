@@ -122,6 +122,7 @@ $restoreOverflowUrl = "http://local-llm-overflow.swcp.svc.cluster.local:8080"
 try {
     Start-MonitoringTunnel
     Measure-InterNodeRtt
+    Sync-LiveVllmMetadataEnv
 
     if ($IsMockSuite) {
         $mockActive = $true

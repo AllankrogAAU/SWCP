@@ -187,6 +187,7 @@ function Restore-TwoNodeConfig {
 try {
     Start-MonitoringTunnel
     Measure-InterNodeRtt
+    Sync-LiveVllmMetadataEnv
 
     if ($ReportOnly) {
         Write-Host "=== Generating vLLM Sweep Table and Consolidated Plot from SQLite ===" -ForegroundColor Cyan
