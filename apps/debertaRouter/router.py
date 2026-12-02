@@ -38,25 +38,31 @@ def backend_for_class(class_id: int) -> str:
 
 
 class DebertaSubmissionRouter:
-    def __init__(self, tokenizer: Any, model: Any) -> None:
+    def __init__(self, tokenizer: Any, model: Any, device: Any = None) -> None:
         self.tokenizer = tokenizer
         self.model = model
+        self.device = device
         self.max_length = int(model.config.max_position_embeddings)
         if self.max_length < 1:
             raise ValueError("The DeBERTa model must define a positive max position length.")
 
     @classmethod
     def from_pretrained(cls, model_path: Path) -> "DebertaSubmissionRouter":
+        import torch
         from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
+        device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
         tokenizer = AutoTokenizer.from_pretrained(model_path, local_files_only=True)
         model = AutoModelForSequenceClassification.from_pretrained(
             model_path,
             local_files_only=True,
             use_safetensors=True,
         )
+        if device.type == "cuda":
+            model = model.half()
+        model.to(device)
         model.eval()
-        return cls(tokenizer, model)
+        return cls(tokenizer, model, device=device)
 
     def route_batch(self, items: list[tuple[str, dict[str, Any]]]) -> list[str]:
         import torch
@@ -75,6 +81,8 @@ class DebertaSubmissionRouter:
             truncation=True,
             max_length=self.max_length,
         )
+        if self.device is not None:
+            encoded = {k: v.to(self.device) for k, v in encoded.items()}
         with torch.inference_mode():
             logits = self.model(**encoded).logits
             class_ids = torch.argmax(logits, dim=-1).tolist()

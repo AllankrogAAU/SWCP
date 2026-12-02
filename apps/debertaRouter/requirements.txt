@@ -1,6 +1,5 @@
---extra-index-url https://download.pytorch.org/whl/cpu
 nats-py==2.11.0
 safetensors==0.7.0
 sentencepiece==0.2.1
-torch==2.9.1+cpu
+torch==2.9.1
 transformers==5.8.1

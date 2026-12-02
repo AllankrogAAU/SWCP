@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: deberta-router
     app.kubernetes.io/part-of: swcp
 spec:
-  replicas: 2
+  replicas: 1
   selector:
     matchLabels:
       app.kubernetes.io/name: deberta-router
@@ -17,6 +17,7 @@ spec:
         app.kubernetes.io/name: deberta-router
         app.kubernetes.io/part-of: swcp
     spec:
+      runtimeClassName: nvidia
       affinity:
         nodeAffinity:
           preferredDuringSchedulingIgnoredDuringExecution:
@@ -37,17 +38,19 @@ spec:
             - name: DEBERTA_MODEL_PATH
               value: /models/assignment_title+staticAnalysis+compilation_exitCode
             - name: DEBERTA_BATCH_SIZE
-              value: "8"
+              value: "4"
             - name: DEBERTA_BATCH_TIMEOUT_S
-              value: "0.02"
+              value: "0.005"
             - name: HF_HOME
               value: /tmp/huggingface
           resources:
             requests:
-              cpu: 500m
+              nvidia.com/gpu: "1"
+              cpu: 250m
               memory: 1536Mi
             limits:
-              cpu: "4"
+              nvidia.com/gpu: "1"
+              cpu: "2"
               memory: 3Gi
           securityContext:
             runAsNonRoot: true

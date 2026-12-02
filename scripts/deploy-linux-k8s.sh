@@ -117,6 +117,37 @@ if [ "$IMAGES_ONLY" -eq 0 ]; then
     kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml >/dev/null 2>&1 || true
   fi
 
+  if kubectl get daemonset nvidia-device-plugin-daemonset -n kube-system >/dev/null 2>&1; then
+    kubectl apply -f k8s/00-nvidia-time-slicing.yaml >/dev/null 2>&1 || true
+    if ! kubectl get daemonset nvidia-device-plugin-daemonset -n kube-system -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CONFIG_FILE")].value}' 2>/dev/null | grep -q "/etc/nvidia-device-plugin/config.yaml"; then
+      echo "=== Enabling NVIDIA GPU time-slicing (2 replicas per GPU) ==="
+      kubectl patch daemonset nvidia-device-plugin-daemonset -n kube-system --type='strategic' -p '{
+        "spec": {
+          "template": {
+            "spec": {
+              "containers": [{
+                "name": "nvidia-device-plugin-ctr",
+                "env": [
+                  {"name": "FAIL_ON_INIT_ERROR", "value": "false"},
+                  {"name": "CONFIG_FILE", "value": "/etc/nvidia-device-plugin/config.yaml"}
+                ],
+                "volumeMounts": [
+                  {"name": "device-plugin", "mountPath": "/var/lib/kubelet/device-plugins"},
+                  {"name": "config", "mountPath": "/etc/nvidia-device-plugin"}
+                ]
+              }],
+              "volumes": [
+                {"name": "device-plugin", "hostPath": {"path": "/var/lib/kubelet/device-plugins"}},
+                {"name": "config", "configMap": {"name": "nvidia-device-plugin-config"}}
+              ]
+            }
+          }
+        }
+      }' >/dev/null 2>&1 || true
+      kubectl rollout status daemonset/nvidia-device-plugin-daemonset -n kube-system --timeout=60s || true
+    fi
+  fi
+
   if ! kubectl get deployment ingress-nginx-controller -n ingress-nginx >/dev/null 2>&1; then
     echo "=== Ensuring Ingress-NGINX is installed with hostNetwork ==="
     kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.1/deploy/static/provider/cloud/deploy.yaml >/dev/null 2>&1 || true

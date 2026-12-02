@@ -139,8 +139,8 @@ spec:
     apiVersion: apps/v1
     kind: Deployment
     name: deberta-router
-  minReplicaCount: 2
-  maxReplicaCount: 12
+  minReplicaCount: 1
+  maxReplicaCount: 2
   cooldownPeriod: 120
   pollingInterval: 5
   advanced:

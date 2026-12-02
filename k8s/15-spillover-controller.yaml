@@ -111,6 +111,8 @@ spec:
                   base_max=2
                   if [ "$app" = "core-api" ] || [ "$app" = "api-gateway" ]; then
                     base_max=3
+                  elif [ "$app" = "deberta-router" ]; then
+                    base_max=1
                   fi
                   if [ "$cur_reps" -gt 0 ] && [ "$cur_reps" -le "$base_max" ]; then
                     worker_pods=$(kubectl get pods -n swcp -l "app.kubernetes.io/name=$app" --no-headers \
