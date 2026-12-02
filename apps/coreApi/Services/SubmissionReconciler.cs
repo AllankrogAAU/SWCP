@@ -103,25 +103,7 @@ public sealed class SubmissionReconciler(
 
                 submission.RetryCount++;
                 submission.UpdatedAtUtc = now;
-                var category = SandboxErrorClassifier.Classify(sandboxResult);
-
-                // Format test results with length caps
-                var testResults = sandboxResult.TestResults
-                    .Select(t => new TestResultData(
-                        t.Passed,
-                        t.Stdout.Length > 78 ? t.Stdout[..78] : t.Stdout,
-                        t.Stderr.Length > 25 ? t.Stderr[..25] : t.Stderr,
-                        t.ExitCode ?? 0))
-                    .ToList();
-
-                var sandboxData = new SandboxRouterData(
-                    new CompilationData(
-                        sandboxResult.Compilation.Success,
-                        sandboxResult.Compilation.Stderr.Length > 25 ? sandboxResult.Compilation.Stderr[..25] : sandboxResult.Compilation.Stderr,
-                        sandboxResult.Compilation.Stdout.Length > 78 ? sandboxResult.Compilation.Stdout[..78] : sandboxResult.Compilation.Stdout,
-                        sandboxResult.Compilation.ExitCode),
-                    testResults,
-                    category);
+                var sandboxData = SandboxErrorClassifier.BuildRouterData(sandboxResult, out _);
 
                 await publisher.PublishRoutingTaskAsync(
                     new RoutingTask(submission.Id, submission.SourceCode, sandboxData),

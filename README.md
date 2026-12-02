@@ -167,8 +167,9 @@ source code and nested sandbox compilation results, test results, and error clas
 static analysis, and compilation exit code are omitted; stdout and stderr are capped at their training-data maxima.
 Class `0` routes to Azure; class `1` routes to the local LLM. The checkpoint files are ignored by
 Git, so copy the complete model/tokenizer checkpoint into that directory before
-starting the Compose stack. Submissions and hints return `503` if the router is
-unavailable; run actions do not use it. Inputs are truncated to the checkpoint's
+starting the Compose stack. When `routing` is selected, submissions and hints are queued
+asynchronously via NATS (`routing.tasks` / `routing.results`) after sandbox evaluation;
+`run` actions and explicit `azure`/`local` overrides bypass the router. Inputs are truncated to the checkpoint's
 configured maximum sequence length.
 
 ## Validate Builds

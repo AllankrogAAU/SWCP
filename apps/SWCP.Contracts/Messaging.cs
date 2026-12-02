@@ -110,8 +110,7 @@ public sealed record SandboxRouterData(
 public sealed record CompilationData(
     [property: JsonPropertyName("success")] bool Success,
     [property: JsonPropertyName("stderr")] string Stderr,
-    [property: JsonPropertyName("stdout")] string Stdout,
-    [property: JsonPropertyName("exitCode")] int? ExitCode);
+    [property: JsonPropertyName("stdout")] string Stdout);
 
 public sealed record TestResultData(
     [property: JsonPropertyName("passed")] bool Passed,
