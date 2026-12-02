@@ -49,7 +49,7 @@ services:
       DEBERTA_MODEL_PATH: ${DEBERTA_MODEL_PATH:-/models/assignment_title+staticAnalysis+compilation_exitCode}
       DEBERTA_ROUTER_MODE: ${DEBERTA_ROUTER_MODE:-model}
     volumes:
-      - ./benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode:/models/assignment_title+staticAnalysis+compilation_exitCode:ro
+      - ./apps/debertaRouter/models/assignment_title+staticAnalysis+compilation_exitCode:/models/assignment_title+staticAnalysis+compilation_exitCode:ro
     depends_on:
       nats:
         condition: service_healthy
