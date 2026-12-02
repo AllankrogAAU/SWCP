@@ -46,10 +46,10 @@ services:
       dockerfile: Dockerfile
     environment:
       NATS_URL: nats://nats:4222
-      DEBERTA_MODEL_PATH: ${DEBERTA_MODEL_PATH:-/models/checkpoint-1215}
+      DEBERTA_MODEL_PATH: ${DEBERTA_MODEL_PATH:-/models/assignment_title+staticAnalysis+compilation_exitCode}
       DEBERTA_ROUTER_MODE: ${DEBERTA_ROUTER_MODE:-model}
     volumes:
-      - ./benchmarking_2/models/deberta/checkpoint-1215:/models/checkpoint-1215:ro
+      - ./benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode:/models/assignment_title+staticAnalysis+compilation_exitCode:ro
     depends_on:
       nats:
         condition: service_healthy

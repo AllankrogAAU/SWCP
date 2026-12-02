@@ -98,9 +98,26 @@ public sealed record SandboxTestResult(
 
 public sealed record RoutingTask(
     [property: JsonPropertyName("submissionId")] Guid SubmissionId,
-    [property: JsonPropertyName("category")] string Category,
     [property: JsonPropertyName("sourceCode")] string SourceCode,
+    [property: JsonPropertyName("sandbox")] SandboxRouterData Sandbox,
     [property: JsonPropertyName("traceParent")] string? TraceParent = null);
+
+public sealed record SandboxRouterData(
+    [property: JsonPropertyName("compilation")] CompilationData Compilation,
+    [property: JsonPropertyName("testResults")] IReadOnlyList<TestResultData> TestResults,
+    [property: JsonPropertyName("errorClassification")] string ErrorClassification);
+
+public sealed record CompilationData(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("stderr")] string Stderr,
+    [property: JsonPropertyName("stdout")] string Stdout,
+    [property: JsonPropertyName("exitCode")] int? ExitCode);
+
+public sealed record TestResultData(
+    [property: JsonPropertyName("passed")] bool Passed,
+    [property: JsonPropertyName("stdout")] string Stdout,
+    [property: JsonPropertyName("stderr")] string Stderr,
+    [property: JsonPropertyName("exitCode")] int ExitCode);
 
 public sealed record RoutingResult(
     [property: JsonPropertyName("submissionId")] Guid SubmissionId,

@@ -104,8 +104,27 @@ public sealed class SubmissionReconciler(
                 submission.RetryCount++;
                 submission.UpdatedAtUtc = now;
                 var category = SandboxErrorClassifier.Classify(sandboxResult);
+
+                // Format test results with length caps
+                var testResults = sandboxResult.TestResults
+                    .Select(t => new TestResultData(
+                        t.Passed,
+                        t.Stdout.Length > 78 ? t.Stdout[..78] : t.Stdout,
+                        t.Stderr.Length > 25 ? t.Stderr[..25] : t.Stderr,
+                        t.ExitCode ?? 0))
+                    .ToList();
+
+                var sandboxData = new SandboxRouterData(
+                    new CompilationData(
+                        sandboxResult.Compilation.Success,
+                        sandboxResult.Compilation.Stderr.Length > 25 ? sandboxResult.Compilation.Stderr[..25] : sandboxResult.Compilation.Stderr,
+                        sandboxResult.Compilation.Stdout.Length > 78 ? sandboxResult.Compilation.Stdout[..78] : sandboxResult.Compilation.Stdout,
+                        sandboxResult.Compilation.ExitCode),
+                    testResults,
+                    category);
+
                 await publisher.PublishRoutingTaskAsync(
-                    new RoutingTask(submission.Id, category, submission.SourceCode),
+                    new RoutingTask(submission.Id, submission.SourceCode, sandboxData),
                     cancellationToken,
                     submission.RetryCount);
                 await events.PublishAsync(submission, "retry", "Routing requeued by Core API", 65, cancellationToken);

@@ -10,7 +10,7 @@ and optional local vLLM server.
 - Docker Desktop with Linux containers and Docker Compose.
 - Node.js and npm to run the Vue frontend with Vite.
 - The fine-tuned DeBERTa checkpoint at
-  `benchmarking_2/models/deberta/checkpoint-1215` for automatic submission
+  `benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode` for automatic submission
   routing.
 - NVIDIA/CUDA-compatible Docker runtime and local Hugging Face LLM files only
   when using the optional `local-llm` backend.
@@ -162,9 +162,10 @@ in that Azure resource.
 ## DeBERTa Routing
 
 The `deberta-router` service loads the fine-tuned sequence classifier from
-`benchmarking_2/models/deberta/checkpoint-1215`. Its input is the assignment's
-`TaskFocus`, a newline, and the submitted source code. Class `0` routes to
-Azure; class `1` routes to the local LLM. The checkpoint files are ignored by
+`benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode`. The ablated input contains the
+source code and nested sandbox compilation results, test results, and error classification. The assignment title,
+static analysis, and compilation exit code are omitted; stdout and stderr are capped at their training-data maxima.
+Class `0` routes to Azure; class `1` routes to the local LLM. The checkpoint files are ignored by
 Git, so copy the complete model/tokenizer checkpoint into that directory before
 starting the Compose stack. Submissions and hints return `503` if the router is
 unavailable; run actions do not use it. Inputs are truncated to the checkpoint's

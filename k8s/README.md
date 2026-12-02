@@ -40,7 +40,7 @@ bash scripts/deploy-local-k8s.sh
 The script installs metrics-server and ingress-nginx, builds all images locally, creates a `standard` storage class if the cluster lacks one, applies every manifest in `k8s/`, and waits for c-sandbox. The first run takes several minutes because of the image builds.
 
 The DeBERTa router also needs the checkpoint at
-`/home/test/SWCP/benchmarking_2/models/deberta/checkpoint-1215` on the
+`/home/test/SWCP/benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode` on the
 Kubernetes control-plane node. The checkpoint is intentionally excluded from
 Git and is mounted read-only into the router pod.
 

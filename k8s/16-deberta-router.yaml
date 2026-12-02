@@ -29,7 +29,7 @@ spec:
             - name: NATS_URL
               value: nats://nats.swcp.svc.cluster.local:4222
             - name: DEBERTA_MODEL_PATH
-              value: /models/checkpoint-1215
+              value: /models/assignment_title+staticAnalysis+compilation_exitCode
             - name: HF_HOME
               value: /tmp/huggingface
           resources:
@@ -73,14 +73,14 @@ spec:
             failureThreshold: 6
           volumeMounts:
             - name: model
-              mountPath: /models/checkpoint-1215
+              mountPath: /models/assignment_title+staticAnalysis+compilation_exitCode
               readOnly: true
             - name: tmp
               mountPath: /tmp
       volumes:
         - name: model
           hostPath:
-            path: /home/test/SWCP/benchmarking_2/models/deberta/checkpoint-1215
+            path: /home/test/SWCP/benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode
             type: Directory
         - name: tmp
           emptyDir: {}

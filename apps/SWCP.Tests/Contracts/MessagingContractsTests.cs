@@ -76,11 +76,22 @@ public sealed partial class MessagingContractsTests
     [Fact]
     public void RoutingContracts_SerializationRoundTrip_PreservesFields()
     {
-        var task = new RoutingTask(Guid.NewGuid(), "loops", "int main() { return 0; }", "00-abc-def-01");
+        var sandbox = new SandboxRouterData(
+            new CompilationData(true, "", "", null),
+            [new TestResultData(true, "3", "", 0)],
+            "success");
+        var task = new RoutingTask(Guid.NewGuid(), "int main() { return 0; }", sandbox, "00-abc-def-01");
         var taskJson = JsonSerializer.Serialize(task);
         var roundTrippedTask = JsonSerializer.Deserialize<RoutingTask>(taskJson);
         Assert.NotNull(roundTrippedTask);
-        Assert.Equal(task, roundTrippedTask);
+        Assert.Equal(task.SubmissionId, roundTrippedTask.SubmissionId);
+        Assert.Equal(task.SourceCode, roundTrippedTask.SourceCode);
+        Assert.Equal(task.Sandbox.Compilation, roundTrippedTask.Sandbox.Compilation);
+        Assert.Equal(task.Sandbox.TestResults, roundTrippedTask.Sandbox.TestResults);
+        Assert.Equal(task.Sandbox.ErrorClassification, roundTrippedTask.Sandbox.ErrorClassification);
+        Assert.Equal(task.TraceParent, roundTrippedTask.TraceParent);
+        using var taskDocument = JsonDocument.Parse(taskJson);
+        Assert.Equal("int main() { return 0; }", taskDocument.RootElement.GetProperty("sourceCode").GetString());
 
         var result = new RoutingResult(task.SubmissionId, "local");
         var resultJson = JsonSerializer.Serialize(result);

@@ -7,7 +7,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY worker.py router.py ./
 
-ENV DEBERTA_MODEL_PATH=/models/checkpoint-1215 \
+ENV DEBERTA_MODEL_PATH=/models/assignment_title+staticAnalysis+compilation_exitCode \
     HF_HUB_OFFLINE=1 \
     PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1

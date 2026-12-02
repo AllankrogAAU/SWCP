@@ -12,7 +12,7 @@ import nats
 from nats.errors import TimeoutError as NatsTimeoutError
 from nats.js.api import AckPolicy, ConsumerConfig, RetentionPolicy, StreamConfig
 
-from router import DebertaSubmissionRouter
+from router import DebertaSubmissionRouter, prepare_sandbox_data
 
 NATS_URL = os.getenv("NATS_URL", "nats://localhost:4222")
 TASK_STREAM = "ROUTING_TASKS"
@@ -21,7 +21,7 @@ TASK_DURABLE = "deberta-router-workers"
 RESULT_STREAM = "ROUTING_RESULTS"
 RESULT_SUBJECT = "routing.results"
 ROUTER_MODE = os.getenv("DEBERTA_ROUTER_MODE", "model").strip().lower()
-MODEL_PATH = Path(os.getenv("DEBERTA_MODEL_PATH", "/models/checkpoint-1215"))
+MODEL_PATH = Path(os.getenv("DEBERTA_MODEL_PATH", "/models/assignment_title+staticAnalysis+compilation_exitCode"))
 HEALTH_FILE = os.getenv("ROUTER_HEALTH_FILE", "/tmp/healthy")
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
@@ -49,7 +49,8 @@ def classify_task(payload: dict[str, Any], model_router: DebertaSubmissionRouter
     if model_router is None:
         return {"submissionId": submission_id, "route": "azure", "error": None}
 
-    route = model_router.route(payload.get("category", ""), payload.get("sourceCode", ""))
+    sandbox_data = prepare_sandbox_data(payload["sandbox"])
+    route = model_router.route(payload["sourceCode"], sandbox_data)
     return {"submissionId": submission_id, "route": route, "error": None}
 
 

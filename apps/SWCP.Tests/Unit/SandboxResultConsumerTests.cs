@@ -141,7 +141,7 @@ public sealed class SandboxResultConsumerTests
         Assert.Empty(fixture.TaskPublisher.PublishedLlmTasks);
         var routingTask = Assert.Single(fixture.TaskPublisher.PublishedRoutingTasks);
         Assert.Equal(submissionId, routingTask.SubmissionId);
-        Assert.Equal(expectedCategory, routingTask.Category);
+        Assert.Equal(expectedCategory, routingTask.Sandbox.ErrorClassification);
         Assert.Equal("int main() { return 0; }", routingTask.SourceCode);
 
         using var verifyScope = fixture.Services.CreateScope();

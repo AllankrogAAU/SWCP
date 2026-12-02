@@ -171,8 +171,27 @@ public sealed class SandboxResultConsumer(
             await database.SaveChangesAsync(cancellationToken);
 
             var routeQueueTimer = Stopwatch.StartNew();
+
+            // Format test results with length caps
+            var testResults = result.TestResults
+                .Select(t => new TestResultData(
+                    t.Passed,
+                    t.Stdout.Length > 78 ? t.Stdout[..78] : t.Stdout,
+                    t.Stderr.Length > 25 ? t.Stderr[..25] : t.Stderr,
+                    t.ExitCode ?? 0))
+                .ToList();
+
+            var sandboxData = new SandboxRouterData(
+                new CompilationData(
+                    result.Compilation.Success,
+                    result.Compilation.Stderr.Length > 25 ? result.Compilation.Stderr[..25] : result.Compilation.Stderr,
+                    result.Compilation.Stdout.Length > 78 ? result.Compilation.Stdout[..78] : result.Compilation.Stdout,
+                    result.Compilation.ExitCode),
+                testResults,
+                category);
+
             await publisher.PublishRoutingTaskAsync(
-                new RoutingTask(submission.Id, category, submission.SourceCode, traceParent),
+                new RoutingTask(submission.Id, submission.SourceCode, sandboxData, traceParent),
                 cancellationToken);
             logger.LogInformation(
                 "Pipeline stage queued {event_name} {stage} {submission_id} {trace_id} {queue_publish_ms} {status} {error_type}",

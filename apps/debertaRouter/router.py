@@ -1,9 +1,39 @@
+import json
 from pathlib import Path
 from typing import Any
 
 
-def format_model_input(category: str, source_code: str) -> str:
-    return f"{category}\n{source_code}"
+def truncate_string(value: str, max_length: int) -> str:
+    """Truncate string to maximum length."""
+    if not value or len(value) <= max_length:
+        return value
+    return value[:max_length]
+
+
+def prepare_sandbox_data(sandbox_payload: dict[str, Any]) -> dict[str, Any]:
+    compilation = sandbox_payload["compilation"]
+    return {
+        "compilation": {
+            "success": compilation["success"],
+            "stderr": compilation["stderr"][:25],
+            "stdout": compilation["stdout"][:78],
+        },
+        "testResults": [
+            {
+                "passed": test["passed"],
+                "stdout": test["stdout"][:78],
+                "stderr": test["stderr"][:25],
+                "exitCode": test["exitCode"],
+            }
+            for test in sandbox_payload["testResults"]
+        ],
+        "errorClassification": sandbox_payload["errorClassification"],
+    }
+
+
+def format_model_input(source_code: str, sandbox_data: dict[str, Any]) -> str:
+    model_data = {"source_code": source_code, "sandbox": sandbox_data}
+    return json.dumps(model_data, ensure_ascii=False, separators=(",", ":"))
 
 
 def backend_for_class(class_id: int) -> str:
@@ -35,10 +65,10 @@ class DebertaSubmissionRouter:
         model.eval()
         return cls(tokenizer, model)
 
-    def route(self, category: str, source_code: str) -> str:
+    def route(self, source_code: str, sandbox_data: dict[str, Any]) -> str:
         import torch
 
-        model_input = format_model_input(category, source_code)
+        model_input = format_model_input(source_code, sandbox_data)
         encoded = self.tokenizer(
             model_input,
             return_tensors="pt",
