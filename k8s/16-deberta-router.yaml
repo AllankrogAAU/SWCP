@@ -7,7 +7,7 @@ metadata:
     app.kubernetes.io/name: deberta-router
     app.kubernetes.io/part-of: swcp
 spec:
-  replicas: 1
+  replicas: 2
   selector:
     matchLabels:
       app.kubernetes.io/name: deberta-router
@@ -17,8 +17,14 @@ spec:
         app.kubernetes.io/name: deberta-router
         app.kubernetes.io/part-of: swcp
     spec:
-      nodeSelector:
-        node-role.kubernetes.io/control-plane: "true"
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
       imagePullSecrets:
         - name: ghcr-pull-secret
       containers:
@@ -30,15 +36,19 @@ spec:
               value: nats://nats.swcp.svc.cluster.local:4222
             - name: DEBERTA_MODEL_PATH
               value: /models/assignment_title+staticAnalysis+compilation_exitCode
+            - name: DEBERTA_BATCH_SIZE
+              value: "8"
+            - name: DEBERTA_BATCH_TIMEOUT_S
+              value: "0.02"
             - name: HF_HOME
               value: /tmp/huggingface
           resources:
             requests:
               cpu: 500m
-              memory: 2Gi
+              memory: 1536Mi
             limits:
-              cpu: "2"
-              memory: 4Gi
+              cpu: "4"
+              memory: 3Gi
           securityContext:
             runAsNonRoot: true
             runAsUser: 10001

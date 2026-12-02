@@ -58,17 +58,27 @@ class DebertaSubmissionRouter:
         model.eval()
         return cls(tokenizer, model)
 
-    def route(self, source_code: str, sandbox_data: dict[str, Any]) -> str:
+    def route_batch(self, items: list[tuple[str, dict[str, Any]]]) -> list[str]:
         import torch
 
-        model_input = format_model_input(source_code, sandbox_data)
+        if not items:
+            return []
+
+        model_inputs = [
+            format_model_input(source_code, sandbox_data)
+            for source_code, sandbox_data in items
+        ]
         encoded = self.tokenizer(
-            model_input,
+            model_inputs,
             return_tensors="pt",
+            padding=True,
             truncation=True,
             max_length=self.max_length,
         )
         with torch.inference_mode():
             logits = self.model(**encoded).logits
-            class_id = int(torch.argmax(logits, dim=-1).item())
-        return backend_for_class(class_id)
+            class_ids = torch.argmax(logits, dim=-1).tolist()
+        return [backend_for_class(int(class_id)) for class_id in class_ids]
+
+    def route(self, source_code: str, sandbox_data: dict[str, Any]) -> str:
+        return self.route_batch([(source_code, sandbox_data)])[0]

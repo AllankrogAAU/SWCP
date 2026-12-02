@@ -88,7 +88,7 @@ spec:
                 # 1. Annotate compute pods with pod-deletion-cost based on their active node.
                 # Pods on worker-node get -1000 (deleted FIRST by ReplicaSet on scale-down).
                 # Pods on control-node get 1000 (kept on control plane).
-                kubectl get pods -n swcp -l "app.kubernetes.io/name in (c-sandbox,llm-worker,core-api,api-gateway)" --no-headers \
+                kubectl get pods -n swcp -l "app.kubernetes.io/name in (c-sandbox,llm-worker,core-api,api-gateway,deberta-router)" --no-headers \
                   -o custom-columns="NAME:.metadata.name,NODE:.spec.nodeName,APP:.metadata.labels.app\.kubernetes\.io/name,COST:.metadata.annotations.controller\.kubernetes\.io/pod-deletion-cost" 2>/dev/null | \
                 while read -r pname pnode papp pcost; do
                   [ -z "$pname" ] && continue
@@ -106,7 +106,7 @@ spec:
                 # 2. Automated Rebalance for Baseline Pods:
                 # If a deployment is at or below baseline (<= 2 replicas) but has a pod stranded on a worker node,
                 # evict it so kube-scheduler re-places it on control-node according to nodeAffinity.
-                for app in c-sandbox llm-worker core-api api-gateway; do
+                for app in c-sandbox llm-worker core-api api-gateway deberta-router; do
                   cur_reps=$(kubectl get deployment "$app" -n swcp -o jsonpath="{.spec.replicas}" 2>/dev/null || echo 0)
                   base_max=2
                   if [ "$app" = "core-api" ] || [ "$app" = "api-gateway" ]; then

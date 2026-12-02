@@ -125,3 +125,47 @@ spec:
         lagThreshold: "4"
         activationLagThreshold: "1"
         useHttps: "false"
+---
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: deberta-router-autoscaler
+  namespace: swcp
+  labels:
+    app.kubernetes.io/name: deberta-router
+    app.kubernetes.io/part-of: swcp
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: deberta-router
+  minReplicaCount: 2
+  maxReplicaCount: 12
+  cooldownPeriod: 120
+  pollingInterval: 5
+  advanced:
+    restoreToOriginalReplicaCount: true
+    horizontalPodAutoscalerConfig:
+      behavior:
+        scaleUp:
+          stabilizationWindowSeconds: 0
+          policies:
+            - type: Pods
+              value: 4
+              periodSeconds: 15
+        scaleDown:
+          stabilizationWindowSeconds: 180
+          policies:
+            - type: Pods
+              value: 2
+              periodSeconds: 60
+  triggers:
+    - type: nats-jetstream
+      metadata:
+        natsServerMonitoringEndpoint: "nats.swcp.svc.cluster.local:8222"
+        account: "$G"
+        stream: "ROUTING_TASKS"
+        consumer: "deberta-router-workers"
+        lagThreshold: "4"
+        activationLagThreshold: "1"
+        useHttps: "false"

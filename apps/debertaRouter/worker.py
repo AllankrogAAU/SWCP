@@ -24,6 +24,8 @@ RESULT_SUBJECT = "routing.results"
 ROUTER_MODE = os.getenv("DEBERTA_ROUTER_MODE", "model").strip().lower()
 MODEL_PATH = Path(os.getenv("DEBERTA_MODEL_PATH", "/models/assignment_title+staticAnalysis+compilation_exitCode"))
 HEALTH_FILE = os.getenv("ROUTER_HEALTH_FILE", "/tmp/healthy")
+ROUTER_BATCH_SIZE = max(1, int(os.getenv("DEBERTA_BATCH_SIZE", "8")))
+ROUTER_BATCH_TIMEOUT_S = max(0.005, float(os.getenv("DEBERTA_BATCH_TIMEOUT_S", "0.02")))
 
 logging.basicConfig(level=os.getenv("LOG_LEVEL", "INFO"))
 logger = logging.getLogger("deberta-router")
@@ -45,69 +47,102 @@ def load_router() -> DebertaSubmissionRouter | None:
     raise RuntimeError(f"Unsupported DEBERTA_ROUTER_MODE {ROUTER_MODE!r}.")
 
 
-def classify_task(payload: dict[str, Any], model_router: DebertaSubmissionRouter | None) -> dict[str, Any]:
-    submission_id = payload["submissionId"]
+def classify_batch(
+    payloads: list[dict[str, Any]],
+    model_router: DebertaSubmissionRouter | None,
+) -> list[dict[str, Any]]:
+    if not payloads:
+        return []
     if model_router is None:
-        return {"submissionId": submission_id, "route": "azure", "error": None}
+        return [
+            {"submissionId": p["submissionId"], "route": "azure", "error": None}
+            for p in payloads
+        ]
 
-    sandbox_data = prepare_sandbox_data(payload["sandbox"])
-    route = model_router.route(payload["sourceCode"], sandbox_data)
-    return {"submissionId": submission_id, "route": route, "error": None}
+    batch_items = [
+        (p["sourceCode"], prepare_sandbox_data(p["sandbox"]))
+        for p in payloads
+    ]
+    routes = model_router.route_batch(batch_items)
+    return [
+        {"submissionId": p["submissionId"], "route": route, "error": None}
+        for p, route in zip(payloads, routes, strict=True)
+    ]
 
 
-async def process_message(message, jetstream, model_router: DebertaSubmissionRouter | None) -> None:
-    payload = json.loads(message.data.decode("utf-8"))
-    submission_id = payload["submissionId"]
-    trace_parent = (message.headers or {}).get("traceparent") or payload.get("traceParent")
-    headers = {"Nats-Msg-Id": f"{submission_id}-routing-result"}
-    if trace_parent:
-        headers["traceparent"] = trace_parent
-
-    queue_wait_ms = 0.0
-    msg_ts = getattr(getattr(message, "metadata", None), "timestamp", None)
-    if msg_ts is not None:
-        if msg_ts.tzinfo is None:
-            msg_ts = msg_ts.replace(tzinfo=UTC)
-        queue_wait_ms = max(0.0, round((datetime.now(UTC) - msg_ts).total_seconds() * 1000.0, 2))
-
+async def process_batch(
+    messages: list[Any],
+    jetstream: Any,
+    model_router: DebertaSubmissionRouter | None,
+) -> None:
+    parsed_items: list[tuple[Any, dict[str, Any], str | None]] = []
+    now = datetime.now(UTC)
     stage_started = time.perf_counter()
-    logger.info(
-        json.dumps(
-            {
-                "event_name": "pipeline.stage.started",
-                "stage": "routing",
-                "submission_id": str(submission_id),
-                "queue_wait_ms": queue_wait_ms,
-                "status": "processing",
-            }
-        )
-    )
 
+    for message in messages:
+        payload = json.loads(message.data.decode("utf-8"))
+        submission_id = payload["submissionId"]
+        trace_parent = (message.headers or {}).get("traceparent") or payload.get("traceParent")
+        queue_wait_ms = 0.0
+        msg_ts = getattr(getattr(message, "metadata", None), "timestamp", None)
+        if msg_ts is not None:
+            if msg_ts.tzinfo is None:
+                msg_ts = msg_ts.replace(tzinfo=UTC)
+            queue_wait_ms = max(0.0, round((now - msg_ts).total_seconds() * 1000.0, 2))
+
+        logger.info(
+            json.dumps(
+                {
+                    "event_name": "pipeline.stage.started",
+                    "stage": "routing",
+                    "submission_id": str(submission_id),
+                    "queue_wait_ms": queue_wait_ms,
+                    "batch_size": len(messages),
+                    "status": "processing",
+                }
+            )
+        )
+        parsed_items.append((message, payload, trace_parent))
+
+    payloads = [item[1] for item in parsed_items]
     try:
-        result = await asyncio.to_thread(classify_task, payload, model_router)
-    except Exception as exc:
-        logger.exception("Failed to classify submission %s", submission_id)
-        result = {"submissionId": submission_id, "route": None, "error": str(exc)}
+        results = await asyncio.to_thread(classify_batch, payloads, model_router)
+    except Exception:
+        # Isolate per-message failures if a batched pass raises unexpectedly
+        results = []
+        for payload in payloads:
+            try:
+                results.append((await asyncio.to_thread(classify_batch, [payload], model_router))[0])
+            except Exception as exc:
+                submission_id = payload["submissionId"]
+                logger.exception("Failed to classify submission %s", submission_id)
+                results.append({"submissionId": submission_id, "route": None, "error": str(exc)})
 
     duration_ms = round((time.perf_counter() - stage_started) * 1000.0, 2)
-    await jetstream.publish(
-        RESULT_SUBJECT,
-        json.dumps(result).encode("utf-8"),
-        headers=headers,
-    )
-    await message.ack()
-    logger.info(
-        json.dumps(
-            {
-                "event_name": "pipeline.stage.completed",
-                "stage": "routing",
-                "submission_id": str(submission_id),
-                "duration_ms": duration_ms,
-                "route": result.get("route"),
-                "status": "completed" if result.get("error") is None else "failed",
-            }
+    for (message, payload, trace_parent), result in zip(parsed_items, results, strict=True):
+        submission_id = payload["submissionId"]
+        headers = {"Nats-Msg-Id": f"{submission_id}-routing-result"}
+        if trace_parent:
+            headers["traceparent"] = trace_parent
+        await jetstream.publish(
+            RESULT_SUBJECT,
+            json.dumps(result).encode("utf-8"),
+            headers=headers,
         )
-    )
+        await message.ack()
+        logger.info(
+            json.dumps(
+                {
+                    "event_name": "pipeline.stage.completed",
+                    "stage": "routing",
+                    "submission_id": str(submission_id),
+                    "duration_ms": duration_ms,
+                    "batch_size": len(messages),
+                    "route": result.get("route"),
+                    "status": "completed" if result.get("error") is None else "failed",
+                }
+            )
+        )
     touch_health_file()
 
 
@@ -158,17 +193,21 @@ async def run() -> None:
             loop.add_signal_handler(sig, stop_event.set)
 
     heartbeat_task = asyncio.create_task(heartbeat_loop(stop_event))
-    logger.info("DeBERTa router worker started (mode=%s)", ROUTER_MODE)
+    logger.info(
+        "DeBERTa router worker started (mode=%s, batch_size=%d, batch_timeout_s=%.3f)",
+        ROUTER_MODE,
+        ROUTER_BATCH_SIZE,
+        ROUTER_BATCH_TIMEOUT_S,
+    )
 
     try:
         while not stop_event.is_set():
             try:
-                messages = await sub.fetch(1, timeout=1.0)
+                messages = await sub.fetch(ROUTER_BATCH_SIZE, timeout=ROUTER_BATCH_TIMEOUT_S)
             except NatsTimeoutError:
                 continue
 
-            for message in messages:
-                await process_message(message, js, model_router)
+            await process_batch(messages, js, model_router)
     finally:
         stop_event.set()
         await heartbeat_task
