@@ -1,5 +1,6 @@
 import asyncio
 import contextlib
+from datetime import UTC, datetime
 import json
 import logging
 import os
@@ -62,18 +63,51 @@ async def process_message(message, jetstream, model_router: DebertaSubmissionRou
     if trace_parent:
         headers["traceparent"] = trace_parent
 
+    queue_wait_ms = 0.0
+    msg_ts = getattr(getattr(message, "metadata", None), "timestamp", None)
+    if msg_ts is not None:
+        if msg_ts.tzinfo is None:
+            msg_ts = msg_ts.replace(tzinfo=UTC)
+        queue_wait_ms = max(0.0, round((datetime.now(UTC) - msg_ts).total_seconds() * 1000.0, 2))
+
+    stage_started = time.perf_counter()
+    logger.info(
+        json.dumps(
+            {
+                "event_name": "pipeline.stage.started",
+                "stage": "routing",
+                "submission_id": str(submission_id),
+                "queue_wait_ms": queue_wait_ms,
+                "status": "processing",
+            }
+        )
+    )
+
     try:
         result = await asyncio.to_thread(classify_task, payload, model_router)
     except Exception as exc:
         logger.exception("Failed to classify submission %s", submission_id)
         result = {"submissionId": submission_id, "route": None, "error": str(exc)}
 
+    duration_ms = round((time.perf_counter() - stage_started) * 1000.0, 2)
     await jetstream.publish(
         RESULT_SUBJECT,
         json.dumps(result).encode("utf-8"),
         headers=headers,
     )
     await message.ack()
+    logger.info(
+        json.dumps(
+            {
+                "event_name": "pipeline.stage.completed",
+                "stage": "routing",
+                "submission_id": str(submission_id),
+                "duration_ms": duration_ms,
+                "route": result.get("route"),
+                "status": "completed" if result.get("error") is None else "failed",
+            }
+        )
+    )
     touch_health_file()
 
 

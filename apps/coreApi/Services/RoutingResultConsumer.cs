@@ -14,7 +14,8 @@ public sealed class RoutingResultConsumer(
     INatsJSContext jetStream,
     IServiceScopeFactory scopeFactory,
     NatsTaskPublisher publisher,
-    SubmissionEvents events) : BackgroundService
+    SubmissionEvents events,
+    IConfiguration? configuration = null) : BackgroundService
 {
     private const ulong MaxDeliveryAttempts = 5;
     private static readonly ActivitySource ActivitySource = new("SWCP.CoreApi");
@@ -118,7 +119,16 @@ public sealed class RoutingResultConsumer(
             throw new InvalidOperationException($"Submission {submission.Id} has no sandbox result for prompt assembly.");
         }
 
-        submission.LlmBackend = result.Route;
+        var forceTarget = configuration?["Routing:ForceTarget"]?.Trim().ToLowerInvariant();
+        var effectiveRoute = forceTarget is "azure" or "local" ? forceTarget : result.Route!;
+        if (forceTarget is "azure" or "local" && !string.Equals(forceTarget, result.Route, StringComparison.Ordinal))
+        {
+            logger.LogDebug(
+                "Overriding router target {PredictedRoute} -> {ForcedRoute} for submission {SubmissionId}",
+                result.Route, effectiveRoute, submission.Id);
+        }
+
+        submission.LlmBackend = effectiveRoute;
         submission.Status = SubmissionStatus.LLM_QUEUED;
         submission.UpdatedAtUtc = DateTimeOffset.UtcNow;
         await database.SaveChangesAsync(cancellationToken);

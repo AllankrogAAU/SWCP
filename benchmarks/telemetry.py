@@ -26,6 +26,8 @@ class StageTimings:
     http_enqueue_ms: float = 0.0
     sandbox_queue_wait_ms: float = 0.0
     sandbox_exec_ms: float = 0.0
+    routing_queue_wait_ms: float = 0.0
+    routing_exec_ms: float = 0.0
     llm_queue_wait_ms: float = 0.0
     llm_exec_ms: float = 0.0
     pipeline_total_ms: float = 0.0
@@ -194,6 +196,16 @@ class TelemetryCollector:
                 timings.sandbox_exec_ms = float(val)
             if stream_node and not timings.sandbox_node:
                 timings.sandbox_node = stream_node
+
+        elif evt == "pipeline.stage.started" and stage == "routing":
+            val = state.get("queue_wait_ms")
+            if val is not None:
+                timings.routing_queue_wait_ms = float(val)
+
+        elif evt == "pipeline.stage.completed" and stage == "routing":
+            val = state.get("duration_ms")
+            if val is not None:
+                timings.routing_exec_ms = float(val)
 
         elif evt == "pipeline.stage.started" and stage == "llm":
             val = state.get("queue_wait_ms")

@@ -45,7 +45,7 @@ class BenchmarkConfig(BaseModel):
     user_prefix: str = "bench_user_"
     password: str = "BenchPass123!"
     assignment_id: str | None = None
-    llm_backend: str = "local"
+    llm_backend: str = "routing"
     hardware_tag: str = Field(default_factory=lambda: os.getenv("HARDWARE_TAG", "rtx5070ti-16gb"))
     suite_name: str = "custom"
     mock_llm_enabled: bool = False

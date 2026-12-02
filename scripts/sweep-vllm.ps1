@@ -167,14 +167,16 @@ function Restore-TwoNodeConfig {
     Write-Host ">>> Restoring vllm-config and llm-worker-config..." -ForegroundColor Cyan
     Invoke-Kubectl patch configmap vllm-config -n swcp --type=merge -p "{`"data`":{`"VLLM_GPU_MEMORY_UTILIZATION`":`"$origMem`",`"VLLM_MAX_NUM_SEQS`":`"$origSeqs`"}}" | Out-Null
     Invoke-Kubectl patch configmap llm-worker-config -n swcp --type=merge -p "{`"data`":{`"LocalLlm__MockEnabled`":`"false`",`"LocalLlm__OverflowBaseUrl`":`"$OverflowServiceUrl`",`"LocalLlm__PrimaryMaxConcurrent`":`"$origThreshold`",`"LocalLlm__MaxConcurrent`":`"$origSeqs`",`"LocalLlm__MaxAckPending`":`"$origMaxAck`"}}" | Out-Null
+    Invoke-Kubectl patch configmap core-api-config -n swcp --type=json -p '[{"op":"remove","path":"/data/Routing__ForceTarget"}]' 2>$null | Out-Null
     if ($origSbxReadyTimeout) {
         Invoke-Kubectl patch configmap c-sandbox-config -n swcp --type=merge -p "{`"data`":{`"SANDBOX_READY_TIMEOUT_S`":`"$origSbxReadyTimeout`"}}" | Out-Null
     } else {
         Invoke-Kubectl patch configmap c-sandbox-config -n swcp --type=json -p '[{"op":"remove","path":"/data/SANDBOX_READY_TIMEOUT_S"}]' 2>$null | Out-Null
     }
-    Write-Host ">>> Triggering rollout restart of vllm, vllm-overflow, llm-worker, c-sandbox..." -ForegroundColor Cyan
-    Invoke-Kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox -n swcp | Out-Null
+    Write-Host ">>> Triggering rollout restart of vllm, vllm-overflow, llm-worker, c-sandbox, core-api..." -ForegroundColor Cyan
+    Invoke-Kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox deployment/core-api -n swcp | Out-Null
     Write-Host ">>> Waiting for deployments to become ready..." -ForegroundColor Cyan
+    Invoke-Kubectl rollout status deployment/core-api -n swcp --timeout=120s
     Invoke-Kubectl rollout status deployment/llm-worker -n swcp --timeout=120s
     Invoke-Kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s
     Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=600s
@@ -253,10 +255,12 @@ try {
 
     $needRestoreConfig = $true
 
-    # Raise sandbox ready timeout to 60s
+    # Raise sandbox ready timeout to 60s and force router -> local during vLLM sweep
     Invoke-Kubectl patch configmap c-sandbox-config -n swcp --type=merge -p '{"data":{"SANDBOX_READY_TIMEOUT_S":"60"}}' | Out-Null
-    Invoke-Kubectl rollout restart deployment/c-sandbox -n swcp | Out-Null
+    Invoke-Kubectl patch configmap core-api-config -n swcp --type=merge -p '{"data":{"Routing__ForceTarget":"local"}}' | Out-Null
+    Invoke-Kubectl rollout restart deployment/c-sandbox deployment/core-api -n swcp | Out-Null
     Invoke-Kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s | Out-Null
+    Invoke-Kubectl rollout status deployment/core-api -n swcp --timeout=120s | Out-Null
 
     Wait-PipelineDrain -TimeoutSeconds $DrainTimeout
     Invoke-BenchmarkCli seed --users $Users --target-url $TargetUrl
@@ -350,7 +354,9 @@ try {
             } else {
                 Invoke-Kubectl patch configmap c-sandbox-config -n swcp --type=json -p '[{"op":"remove","path":"/data/SANDBOX_READY_TIMEOUT_S"}]' 2>$null | Out-Null
             }
-            Invoke-Kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox -n swcp | Out-Null
+            Invoke-Kubectl patch configmap core-api-config -n swcp --type=json -p '[{"op":"remove","path":"/data/Routing__ForceTarget"}]' 2>$null | Out-Null
+            Invoke-Kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox deployment/core-api -n swcp | Out-Null
+            Invoke-Kubectl rollout status deployment/core-api -n swcp --timeout=120s | Out-Null
             Invoke-Kubectl rollout status deployment/llm-worker -n swcp --timeout=120s | Out-Null
             Invoke-Kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s | Out-Null
             Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=600s | Out-Null

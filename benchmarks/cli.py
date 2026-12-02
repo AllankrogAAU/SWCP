@@ -120,6 +120,8 @@ def _store_submission_and_step_metrics(
             stages.http_enqueue_ms
             + stages.sandbox_queue_wait_ms
             + stages.sandbox_exec_ms
+            + stages.routing_queue_wait_ms
+            + stages.routing_exec_ms
             + stages.llm_queue_wait_ms
             + stages.llm_exec_ms
         )
@@ -140,6 +142,8 @@ def _store_submission_and_step_metrics(
             "submit_edge_network_ms": submit_edge_ms,
             "sandbox_queue_wait_ms": stages.sandbox_queue_wait_ms,
             "sandbox_exec_ms": stages.sandbox_exec_ms,
+            "routing_queue_wait_ms": stages.routing_queue_wait_ms,
+            "routing_exec_ms": stages.routing_exec_ms,
             "llm_queue_wait_ms": stages.llm_queue_wait_ms,
             "llm_exec_ms": stages.llm_exec_ms,
             "orchestration_overhead_ms": orchestration_overhead_ms,
@@ -226,6 +230,8 @@ def _store_submission_and_step_metrics(
             "p95_submit_edge_ms": float(np.percentile([rec["submit_edge_network_ms"] for rec in step_recs], 95)) if step_recs else 0.0,
             "p95_sandbox_wait_ms": float(np.percentile([st.sandbox_queue_wait_ms for st in subs_stages], 95)) if subs_stages else 0.0,
             "p95_sandbox_exec_ms": float(np.percentile([st.sandbox_exec_ms for st in subs_stages], 95)) if subs_stages else 0.0,
+            "p95_routing_wait_ms": float(np.percentile([st.routing_queue_wait_ms for st in subs_stages], 95)) if subs_stages else 0.0,
+            "p95_routing_exec_ms": float(np.percentile([st.routing_exec_ms for st in subs_stages], 95)) if subs_stages else 0.0,
             "p95_llm_wait_ms": float(np.percentile([st.llm_queue_wait_ms for st in subs_stages], 95)) if subs_stages else 0.0,
             "p95_llm_exec_ms": float(np.percentile([st.llm_exec_ms for st in subs_stages], 95)) if subs_stages else 0.0,
             "p95_llm_exec_primary_ms": float(np.percentile(primary_exec_vals, 95)) if primary_exec_vals else 0.0,
