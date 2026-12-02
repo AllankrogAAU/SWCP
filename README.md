@@ -165,11 +165,14 @@ The `deberta-router` service loads the fine-tuned sequence classifier from
 `benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode`. The ablated input contains the
 source code and nested sandbox compilation results, test results, and error classification. The assignment title,
 static analysis, and compilation exit code are omitted; stdout and stderr are capped at their training-data maxima.
-Class `0` routes to Azure; class `1` routes to the local LLM. The checkpoint files are ignored by
-Git, so copy the complete model/tokenizer checkpoint into that directory before
-starting the Compose stack. Submissions and hints return `503` if the router is
-unavailable; run actions do not use it. Inputs are truncated to the checkpoint's
-configured maximum sequence length.
+Class `0` routes to Azure; class `1` routes to the local LLM. The model checkpoint
+is tracked with Git LFS so repository members can share it. Install Git LFS
+(`git lfs install`) before cloning, then run `git lfs pull` after cloning if the
+checkpoint files were not downloaded automatically. The checkpoint is about
+750 MB; access and download usage follow the repository's Git LFS quota and
+permissions. Submissions and hints return `503` if the router is unavailable;
+run actions do not use it. Inputs are truncated to the checkpoint's configured
+maximum sequence length.
 
 ## Validate Builds
 
