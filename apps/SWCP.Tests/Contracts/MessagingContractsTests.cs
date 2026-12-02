@@ -77,7 +77,7 @@ public sealed partial class MessagingContractsTests
     public void RoutingContracts_SerializationRoundTrip_PreservesFields()
     {
         var sandbox = new SandboxRouterData(
-            new CompilationData(true, "", "", null),
+            new CompilationData(true, "", ""),
             [new TestResultData(true, "3", "", 0)],
             "success");
         var task = new RoutingTask(Guid.NewGuid(), "int main() { return 0; }", sandbox, "00-abc-def-01");

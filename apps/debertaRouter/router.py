@@ -3,13 +3,6 @@ from pathlib import Path
 from typing import Any
 
 
-def truncate_string(value: str, max_length: int) -> str:
-    """Truncate string to maximum length."""
-    if not value or len(value) <= max_length:
-        return value
-    return value[:max_length]
-
-
 def prepare_sandbox_data(sandbox_payload: dict[str, Any]) -> dict[str, Any]:
     compilation = sandbox_payload["compilation"]
     return {

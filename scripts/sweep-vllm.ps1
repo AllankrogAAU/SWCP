@@ -177,8 +177,8 @@ function Restore-TwoNodeConfig {
     Write-Host ">>> Waiting for deployments to become ready..." -ForegroundColor Cyan
     Invoke-Kubectl rollout status deployment/llm-worker -n swcp --timeout=120s
     Invoke-Kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s
-    Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=300s
-    Invoke-Kubectl rollout status deployment/vllm-overflow -n swcp --timeout=300s
+    Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=600s
+    Invoke-Kubectl rollout status deployment/vllm-overflow -n swcp --timeout=600s
     Write-Host "[OK] Cluster configuration and pods restored." -ForegroundColor Green
 }
 
@@ -280,9 +280,9 @@ try {
         # 2. Restart primary vllm & llm-worker
         Invoke-Kubectl rollout restart deployment/vllm deployment/llm-worker -n swcp | Out-Null
         Invoke-Kubectl rollout status deployment/llm-worker -n swcp --timeout=120s | Out-Null
-        $vllmRollout = (Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=300s)
+        $vllmRollout = (Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=600s)
         if ($LASTEXITCODE -ne 0) {
-            Write-Warning "vLLM failed to start within 300s for MEM=$mem, SEQS=$seqs (likely OOM). Skipping..."
+            Write-Warning "vLLM failed to start within 600s for MEM=$mem, SEQS=$seqs (likely OOM). Skipping..."
             continue
         }
 
@@ -353,8 +353,8 @@ try {
             Invoke-Kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox -n swcp | Out-Null
             Invoke-Kubectl rollout status deployment/llm-worker -n swcp --timeout=120s | Out-Null
             Invoke-Kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s | Out-Null
-            Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=300s | Out-Null
-            Invoke-Kubectl rollout status deployment/vllm-overflow -n swcp --timeout=300s | Out-Null
+            Invoke-Kubectl rollout status deployment/vllm -n swcp --timeout=600s | Out-Null
+            Invoke-Kubectl rollout status deployment/vllm-overflow -n swcp --timeout=600s | Out-Null
             $winnerApplied = $true
             Write-Host "[OK] Both GPUs now running optimal settings: MEM=$bestMem, SEQS=$bestSeqs, OverflowThreshold=$bestThreshold, MaxAckPending=$bestMaxAck" -ForegroundColor Green
 

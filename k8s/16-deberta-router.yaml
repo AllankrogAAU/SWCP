@@ -80,7 +80,7 @@ spec:
       volumes:
         - name: model
           hostPath:
-            path: /home/test/SWCP/benchmarking_2/models/deberta/assignment_title+staticAnalysis+compilation_exitCode
+            path: /home/test/SWCP/apps/debertaRouter/models/assignment_title+staticAnalysis+compilation_exitCode
             type: Directory
         - name: tmp
           emptyDir: {}

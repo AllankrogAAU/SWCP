@@ -55,4 +55,27 @@ public static class SandboxErrorClassifier
 
         return ErrorTypes.WrongOutput;
     }
+
+    public static SandboxRouterData BuildRouterData(SandboxResult result, out string errorClassification)
+    {
+        errorClassification = Classify(result);
+        var testResults = result.TestResults
+            .Select(test => new TestResultData(
+                test.Passed,
+                Truncate(test.Stdout, 78),
+                Truncate(test.Stderr, 25),
+                test.ExitCode ?? 0))
+            .ToArray();
+
+        return new SandboxRouterData(
+            new CompilationData(
+                result.Compilation.Success,
+                Truncate(result.Compilation.Stderr, 25),
+                Truncate(result.Compilation.Stdout, 78)),
+            testResults,
+            errorClassification);
+    }
+
+    private static string Truncate(string value, int maxLength) =>
+        value.Length > maxLength ? value[..maxLength] : value;
 }

@@ -52,7 +52,8 @@ async def _run_warmup(config: BenchmarkConfig, count: int = 3) -> int:
     seeder = Seeder(config)
     tokens = await seeder.ensure_users_and_tokens(count=count)
     assignment_id = await seeder.resolve_assignment_id(tokens[0])
-    runner = LoadRunner(config, tokens, assignment_id, "warmup")
+    assignment_map = await seeder.resolve_assignment_map(tokens[0])
+    runner = LoadRunner(config, tokens, assignment_id, "warmup", assignment_map=assignment_map)
     import httpx
     async with httpx.AsyncClient(base_url=config.target_url, timeout=90.0) as client:
         for i in range(1, count + 1):
@@ -264,6 +265,7 @@ async def _run_smoke_test(config: BenchmarkConfig) -> int:
     seeder = Seeder(config)
     tokens = await seeder.ensure_users_and_tokens(count=3)
     assignment_id = await seeder.resolve_assignment_id(tokens[0])
+    assignment_map = await seeder.resolve_assignment_map(tokens[0])
     console.print(f"[green]✓ Authenticated with {len(tokens)} virtual users on assignment {assignment_id}[/green]")
 
     start_epoch = time.time()
@@ -290,7 +292,7 @@ async def _run_smoke_test(config: BenchmarkConfig) -> int:
         "notes": "Minimal verification smoke test",
     })
 
-    runner = LoadRunner(config, tokens, assignment_id, run_id)
+    runner = LoadRunner(config, tokens, assignment_id, run_id, assignment_map=assignment_map)
     step_label = "smoke_step"
     results: list[ClientSubmissionResult] = []
 
@@ -356,6 +358,7 @@ async def _run_benchmark(config: BenchmarkConfig, args: argparse.Namespace) -> i
     console.print(f"[yellow]Ensuring {config.user_pool_size} virtual test users...[/yellow]")
     tokens = await seeder.ensure_users_and_tokens()
     assignment_id = await seeder.resolve_assignment_id(tokens[0])
+    assignment_map = await seeder.resolve_assignment_map(tokens[0])
     console.print(f"[green]✓ Authenticated with {len(tokens)} virtual users[/green]")
 
     vllm_gpu_mem = float(getattr(args, "vllm_gpu_mem", None) or 0.80)
@@ -391,7 +394,7 @@ async def _run_benchmark(config: BenchmarkConfig, args: argparse.Namespace) -> i
         "notes": sweep_id or config.notes,
     })
 
-    runner = LoadRunner(config, tokens, assignment_id, run_id)
+    runner = LoadRunner(config, tokens, assignment_id, run_id, assignment_map=assignment_map)
     results: list[ClientSubmissionResult] = []
 
     if args.arrival_mode == "continuous-ramp":

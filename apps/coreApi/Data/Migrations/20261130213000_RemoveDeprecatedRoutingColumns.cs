@@ -12,21 +12,12 @@ public partial class RemoveDeprecatedRoutingColumns : Migration
 {
     protected override void Up(MigrationBuilder migrationBuilder)
     {
-        migrationBuilder.DropColumn(
-            name: "ConfidenceScorePercent",
-            table: "Submissions");
-
-        migrationBuilder.DropColumn(
-            name: "DiagnosisConfidence",
-            table: "Submissions");
-
-        migrationBuilder.DropColumn(
-            name: "RootCauseCategory",
-            table: "Submissions");
-
-        migrationBuilder.DropIndex(
-            name: "IX_Submissions_Status_UpdatedAtUtc",
-            table: "Submissions");
+        migrationBuilder.Sql("""
+            ALTER TABLE "Submissions" DROP COLUMN IF EXISTS "ConfidenceScorePercent";
+            ALTER TABLE "Submissions" DROP COLUMN IF EXISTS "DiagnosisConfidence";
+            ALTER TABLE "Submissions" DROP COLUMN IF EXISTS "RootCauseCategory";
+            DROP INDEX IF EXISTS "IX_Submissions_Status_UpdatedAtUtc";
+            """);
 
         migrationBuilder.CreateIndex(
             name: "IX_Submissions_Status_UpdatedAtUtc",
