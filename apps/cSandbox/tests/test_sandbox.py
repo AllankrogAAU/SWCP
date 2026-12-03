@@ -12,7 +12,6 @@ from sandbox.interface import (
     Limits,
     PermanentSandboxError,
     SandboxError,
-    SandboxStartError,
 )
 from sandbox.report import parse_report
 from sandbox.runsc_oci import RunscConfig, RunscSandbox, build_oci_spec

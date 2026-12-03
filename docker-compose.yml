@@ -179,7 +179,7 @@ services:
     profiles: [sandbox]
     build:
       context: ./apps/cSandbox
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.worker
     image: swcp/c-sandbox:latest
     entrypoint: ["/bin/sleep"]
     command: ["infinity"]

@@ -67,7 +67,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ contains(fromJSON('["apiGateway","llmWorker"]'), inputs.service) && '.' || format('apps/{0}', inputs.service) }}
-          file: apps/${{ inputs.service }}/Dockerfile
+          file: ${{ inputs.service == 'cSandbox' && 'apps/cSandbox/Dockerfile.worker' || format('apps/{0}/Dockerfile', inputs.service) }}
           push: ${{ inputs.push }}
           load: ${{ !inputs.push }}
           no-cache: true

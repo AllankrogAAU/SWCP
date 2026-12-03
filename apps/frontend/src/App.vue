@@ -531,5 +531,4 @@ onBeforeUnmount(() => {
   max-width: 520px;
   margin: 10vh auto;
 }
-
 </style>
