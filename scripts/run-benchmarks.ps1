@@ -162,7 +162,7 @@ try {
             Write-Host ""
             Write-Host "=== Ensuring DeBERTa Routing Is Active (Clearing Routing__ForceTarget) ===" -ForegroundColor Magenta
             $currentForce = (Invoke-KubectlCapture get configmap core-api-config -n swcp -o 'jsonpath={.data.Routing__ForceTarget}')
-            $podForce = (Invoke-KubectlCapture exec deployment/core-api -n swcp -- sh -c 'printf %s "${Routing__ForceTarget:-}"')
+            $podForce = (Invoke-KubectlCapture exec deployment/core-api -n swcp '--' sh -c 'printenv Routing__ForceTarget || true')
             if (-not [string]::IsNullOrWhiteSpace($currentForce) -or -not [string]::IsNullOrWhiteSpace($podForce)) {
                 Invoke-Kubectl patch configmap core-api-config -n swcp --type=merge -p '{"data":{"Routing__ForceTarget":""}}'
                 Invoke-Kubectl rollout restart deployment/core-api -n swcp

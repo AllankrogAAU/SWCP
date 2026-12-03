@@ -99,18 +99,24 @@ function Invoke-Kubectl {
 
 function Invoke-KubectlCapture {
     $KubectlArgs = @($args)
-    if ($global:SWCP_CONTROL_SSH) {
-        $escapedArgs = $KubectlArgs | ForEach-Object {
-            "'" + ($_ -replace "'", "'\''") + "'"
+    $prevEap = $ErrorActionPreference
+    try {
+        $ErrorActionPreference = "Continue"
+        if ($global:SWCP_CONTROL_SSH) {
+            $escapedArgs = $KubectlArgs | ForEach-Object {
+                "'" + ($_ -replace "'", "'\''") + "'"
+            }
+            $remoteCmd = 'KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"; [ -f "$KUBECONFIG" ] || KUBECONFIG=/etc/rancher/k3s/k3s.yaml; export KUBECONFIG; exec kubectl ' + ($escapedArgs -join ' ')
+            $res = ($remoteCmd | ssh -o BatchMode=yes -o ConnectTimeout=10 $global:SWCP_CONTROL_SSH "tr -d '\r' | bash" 2>$null)
+            if ($res -is [array]) {
+                return ($res -join "`n")
+            }
+            return $res
+        } else {
+            return (kubectl @KubectlArgs 2>$null)
         }
-        $remoteCmd = 'KUBECONFIG="${KUBECONFIG:-$HOME/.kube/config}"; [ -f "$KUBECONFIG" ] || KUBECONFIG=/etc/rancher/k3s/k3s.yaml; export KUBECONFIG; exec kubectl ' + ($escapedArgs -join ' ')
-        $res = ($remoteCmd | ssh -o BatchMode=yes -o ConnectTimeout=10 $global:SWCP_CONTROL_SSH "tr -d '\r' | bash" 2>$null)
-        if ($res -is [array]) {
-            return ($res -join "`n")
-        }
-        return $res
-    } else {
-        return (kubectl @KubectlArgs 2>$null)
+    } finally {
+        $ErrorActionPreference = $prevEap
     }
 }
 
