@@ -188,3 +188,7 @@ Synchronized Burst Drain Test
 Deployment status on control-node:
 
 kubectl get pods -n swcp -o wide
+
+Live Monitoring:
+
+python -m benchmarks.monitor

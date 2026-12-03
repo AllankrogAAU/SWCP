@@ -8,12 +8,16 @@ public static class Messaging
     public const string TraceParentHeader = "traceparent";
     public const string SandboxTasksStream = "SANDBOX_TASKS";
     public const string SandboxResultsStream = "SANDBOX_RESULTS";
+    public const string RoutingTasksStream = "ROUTING_TASKS";
+    public const string RoutingResultsStream = "ROUTING_RESULTS";
     public const string LlmTasksStream = "LLM_TASKS";
     public const string LlmResultsStream = "LLM_RESULTS";
     public const string SandboxTasksDlqStream = "SANDBOX_TASKS_DLQ";
     public const string LlmTasksDlqStream = "LLM_TASKS_DLQ";
     public const string SandboxTaskSubject = "sandbox.tasks";
     public const string SandboxResultSubject = "sandbox.results";
+    public const string RoutingTaskSubject = "routing.tasks";
+    public const string RoutingResultSubject = "routing.results";
     public const string LlmAzureTaskSubject = "llm.tasks.azure";
     public const string LlmLocalTaskSubject = "llm.tasks.local";
     public const string LlmResultSubject = "llm.results";
@@ -21,6 +25,8 @@ public static class Messaging
     public const string LlmTasksDlqSubject = "llm.tasks.dlq";
     public const string SandboxTaskConsumer = "c-sandbox-workers";
     public const string SandboxResultConsumer = "core-api-sandbox-results";
+    public const string RoutingTaskConsumer = "deberta-router-workers";
+    public const string RoutingResultConsumer = "core-api-routing-results";
     public const string LlmAzureTaskConsumer = "llm-azure-workers";
     public const string LlmLocalTaskConsumer = "llm-local-workers";
     public const string LlmResultConsumer = "core-api-llm-results";
@@ -28,7 +34,9 @@ public static class Messaging
     public const string WorkStartedQueueGroup = "core-api-work-started";
 
     public static string SandboxMessageId(Guid submissionId, int attempt = 0) => $"{submissionId:D}-sandbox-{attempt}";
+    public static string RoutingMessageId(Guid submissionId, int attempt = 0) => $"{submissionId:D}-routing-{attempt}";
     public static string LlmMessageId(Guid submissionId) => $"{submissionId:D}-llm";
+    public static string LlmMessageId(Guid submissionId, string backend) => $"{submissionId:D}-llm-{backend}";
     public static string NotificationSubject(Guid submissionId) => $"notifications.{submissionId:D}";
 
     public static string CurrentOrNewTraceParent()
@@ -87,6 +95,33 @@ public sealed record SandboxTestResult(
     [property: JsonPropertyName("exitCode")] int? ExitCode,
     [property: JsonPropertyName("durationMilliseconds")] long? DurationMilliseconds,
     [property: JsonPropertyName("memoryConsumedMegabytes")] double? MemoryConsumedMegabytes);
+
+public sealed record RoutingTask(
+    [property: JsonPropertyName("submissionId")] Guid SubmissionId,
+    [property: JsonPropertyName("sourceCode")] string SourceCode,
+    [property: JsonPropertyName("sandbox")] SandboxRouterData Sandbox,
+    [property: JsonPropertyName("traceParent")] string? TraceParent = null);
+
+public sealed record SandboxRouterData(
+    [property: JsonPropertyName("compilation")] CompilationData Compilation,
+    [property: JsonPropertyName("testResults")] IReadOnlyList<TestResultData> TestResults,
+    [property: JsonPropertyName("errorClassification")] string ErrorClassification);
+
+public sealed record CompilationData(
+    [property: JsonPropertyName("success")] bool Success,
+    [property: JsonPropertyName("stderr")] string Stderr,
+    [property: JsonPropertyName("stdout")] string Stdout);
+
+public sealed record TestResultData(
+    [property: JsonPropertyName("passed")] bool Passed,
+    [property: JsonPropertyName("stdout")] string Stdout,
+    [property: JsonPropertyName("stderr")] string Stderr,
+    [property: JsonPropertyName("exitCode")] int ExitCode);
+
+public sealed record RoutingResult(
+    [property: JsonPropertyName("submissionId")] Guid SubmissionId,
+    [property: JsonPropertyName("route")] string? Route,
+    [property: JsonPropertyName("error")] string? Error = null);
 
 public sealed record LlmTask(
     [property: JsonPropertyName("submissionId")] Guid SubmissionId,

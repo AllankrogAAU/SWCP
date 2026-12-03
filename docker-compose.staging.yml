@@ -1,4 +1,10 @@
 services:
+  deberta-router:
+    build: null
+    image: ghcr.io/${GHCR_OWNER}/swcp-debertarouter:${IMAGE_TAG}
+    environment:
+      DEBERTA_ROUTER_MODE: stub
+
   api:
     build: null
     image: ghcr.io/${GHCR_OWNER}/swcp-apigateway:${IMAGE_TAG}

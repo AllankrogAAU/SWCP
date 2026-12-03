@@ -25,6 +25,7 @@ RUN mkdir -p /rootfs/tmp /rootfs/proc /rootfs/sys /rootfs/dev /rootfs/etc /rootf
 FROM python:3.12-slim
 
 RUN apt-get update \
+    && apt-get upgrade -y --no-install-recommends \
     && apt-get install -y --no-install-recommends curl ca-certificates bzip2 \
     && ARCH="$(uname -m)" \
     && URL="https://storage.googleapis.com/gvisor/releases/release/latest/${ARCH}" \
@@ -32,7 +33,8 @@ RUN apt-get update \
     && curl -fsSLO "${URL}/gvisor.tar.bz2" -O "${URL}/gvisor.tar.bz2.sha512" \
     && sha512sum -c gvisor.tar.bz2.sha512 \
     && tar -xjf gvisor.tar.bz2 -C /usr/local/bin \
-    && chmod -R a+rx /usr/local/bin/runsc /usr/local/bin/containerd-shim-runsc-v1 /usr/local/bin/gvisor-bin \
+    && rm -f /usr/local/bin/containerd-shim-runsc-v1 /usr/local/bin/gvisor-bin/checkpointgofer \
+    && chmod -R a+rx /usr/local/bin/runsc /usr/local/bin/gvisor-bin \
     && rm -f /tmp/gvisor.tar.bz2 /tmp/gvisor.tar.bz2.sha512 \
     && apt-get purge -y --auto-remove curl bzip2 \
     && rm -rf /var/lib/apt/lists/*
@@ -50,7 +52,6 @@ COPY sandbox ./sandbox
 
 ENV PYTHONUNBUFFERED=1 \
     PYTHONDONTWRITEBYTECODE=1 \
-    SANDBOX_BACKEND=runsc \
     SANDBOX_ROOTFS_PATH=/opt/sandbox-rootfs
 
 CMD ["python", "worker.py"]

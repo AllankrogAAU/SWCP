@@ -22,7 +22,6 @@ import {
   submitSource,
   type Assignment,
   type LlmBackend,
-  type SubmissionAction,
   type SubmissionResponse,
   type SubmissionStatus,
 } from './services/api'
@@ -41,7 +40,12 @@ const busyAction = ref<'hint' | 'run' | 'submit' | null>(null)
 const error = ref('')
 const terminalOutput = ref('')
 const status = ref<SubmissionStatus | ''>('')
-const backend = ref<LlmBackend>('azure')
+const backend = ref<LlmBackend>('routing')
+const backendOptions: Array<{ title: string; value: LlmBackend }> = [
+  { title: 'Routing', value: 'routing' },
+  { title: 'Azure', value: 'azure' },
+  { title: 'Local LLM', value: 'local' },
+]
 const username = ref('')
 const password = ref('')
 const authMode = ref<'login' | 'register'>('login')
@@ -52,7 +56,6 @@ const submissionId = ref('')
 const canceling = ref(false)
 const loading = computed(() => busyAction.value === 'submit' || busyAction.value === 'hint')
 const loadingAssignment = ref(false)
-const waitingForAction = computed(() => busyAction.value !== null)
 let stopStream: (() => void) | undefined
 let pollGeneration = 0
 let assignmentLoadGeneration = 0
@@ -121,10 +124,10 @@ async function loadAssignments() {
   )
   if (activeSubmission && busyAction.value === null) {
     busyAction.value = activeSubmission.action
-    trackSubmission(
-      { submissionId: activeSubmission.submissionId, status: activeSubmission.status },
-      activeSubmission.action,
-    )
+    trackSubmission({
+      submissionId: activeSubmission.submissionId,
+      status: activeSubmission.status,
+    })
   }
 }
 
@@ -213,10 +216,7 @@ async function pollSubmission(id: string, generation: number) {
   }
 }
 
-function trackSubmission(
-  accepted: { submissionId: string; status: SubmissionStatus },
-  _action: SubmissionAction,
-) {
+function trackSubmission(accepted: { submissionId: string; status: SubmissionStatus }) {
   submissionId.value = accepted.submissionId
   status.value = accepted.status
   const generation = ++pollGeneration
@@ -234,16 +234,13 @@ function trackSubmission(
   void pollSubmission(accepted.submissionId, generation)
 }
 
-function resumeIfConflict(cause: unknown, action: SubmissionAction): boolean {
+function resumeIfConflict(cause: unknown): boolean {
   if (cause instanceof ApiError && cause.status === 409 && cause.activeSubmissionId) {
     error.value = cause.message
-    trackSubmission(
-      {
-        submissionId: cause.activeSubmissionId,
-        status: cause.submissionStatus ?? 'PENDING',
-      },
-      action,
-    )
+    trackSubmission({
+      submissionId: cause.activeSubmissionId,
+      status: cause.submissionStatus ?? 'PENDING',
+    })
     return true
   }
   return false
@@ -277,9 +274,9 @@ async function requestFeedback() {
   status.value = 'PENDING'
   try {
     const accepted = await submitSource(selected.value.id, code.value, backend.value)
-    trackSubmission(accepted, 'submit')
+    trackSubmission(accepted)
   } catch (cause) {
-    if (!resumeIfConflict(cause, 'submit')) {
+    if (!resumeIfConflict(cause)) {
       error.value = cause instanceof Error ? cause.message : 'Could not submit code.'
       busyAction.value = null
     }
@@ -293,9 +290,9 @@ async function requestCodeHint() {
   feedback.value = ''
   try {
     const accepted = await requestHint(selected.value.id, code.value, backend.value)
-    trackSubmission(accepted, 'hint')
+    trackSubmission(accepted)
   } catch (cause) {
-    if (!resumeIfConflict(cause, 'hint')) {
+    if (!resumeIfConflict(cause)) {
       error.value = cause instanceof Error ? cause.message : 'Could not request a hint.'
       busyAction.value = null
     }
@@ -315,9 +312,9 @@ async function runCode() {
       backend.value,
       standardInput.value,
     )
-    trackSubmission(accepted, 'run')
+    trackSubmission(accepted)
   } catch (cause) {
-    if (!resumeIfConflict(cause, 'run')) {
+    if (!resumeIfConflict(cause)) {
       terminalOutput.value = cause instanceof Error ? cause.message : 'Run is not available yet.'
       busyAction.value = null
     }
@@ -402,8 +399,8 @@ onMounted(async () => {
 onBeforeUnmount(() => {
   pollGeneration++
   window.clearTimeout(autosaveTimer)
-  window.clearTimeout(reconnectTimer)
-  socket?.close()
+  stopStream?.()
+  stopStream = undefined
 })
 </script>
 
@@ -468,17 +465,26 @@ onBeforeUnmount(() => {
                 </v-card-text>
               </v-card>
 
-              <v-select
-                v-model="backend"
-                :items="[
-                  { title: 'Azure AI Foundry', value: 'azure' },
-                  { title: 'Local vLLM', value: 'local' },
-                ]"
-                label="Feedback model"
-                item-title="title"
-                item-value="value"
-                class="backend-select"
-              />
+              <div class="d-flex align-center ga-4 mb-2 flex-wrap">
+                <v-select
+                  v-model="backend"
+                  :items="backendOptions"
+                  item-title="title"
+                  item-value="value"
+                  label="Feedback model"
+                  density="compact"
+                  hide-details
+                  style="max-width: 220px"
+                  :disabled="busyAction !== null"
+                />
+                <span class="text-caption text-medium-emphasis">
+                  {{
+                    backend === 'routing'
+                      ? 'The feedback model is selected automatically by the DeBERTa router.'
+                      : `Overriding router: sending requests directly to ${backend === 'azure' ? 'Azure' : 'Local LLM'}.`
+                  }}
+                </span>
+              </div>
 
               <v-row class="mt-2">
                 <v-col cols="12" md="7">
@@ -524,9 +530,5 @@ onBeforeUnmount(() => {
 .auth-panel {
   max-width: 520px;
   margin: 10vh auto;
-}
-
-.backend-select {
-  max-width: 320px;
 }
 </style>

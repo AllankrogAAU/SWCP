@@ -19,7 +19,7 @@ think_time_min_s = 0.0
 think_time_max_s = 0.0
 step_duration_s = 120
 min_completions = 16
-mem_values = "0.88"
+mem_values = "0.86"
 seqs_values = "4,8,12,16,24,32,48"
 
 # Goal 2: Infinite-GPU Non-GPU Bottleneck & Autoscaling Discovery

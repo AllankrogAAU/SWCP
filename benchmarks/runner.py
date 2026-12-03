@@ -19,7 +19,7 @@ import httpx
 import numpy as np
 
 from benchmarks.config import BenchmarkConfig
-from benchmarks.workloads import get_workload_source, pick_archetype
+from benchmarks.workloads import get_workload_sample, pick_archetype
 
 logger = logging.getLogger("benchmarks.runner")
 logging.getLogger("httpx").setLevel(logging.WARNING)
@@ -49,11 +49,16 @@ class LoadRunner:
         tokens: list[str],
         assignment_id: str,
         run_id: str,
+        assignment_map: dict[str, str] | None = None,
     ) -> None:
         self.config = config
         self.tokens = tokens
         self.assignment_id = assignment_id
         self.run_id = run_id
+        self.assignment_map = assignment_map or {}
+        self._available_titles: frozenset[str] | None = (
+            frozenset(self.assignment_map.keys()) if self.assignment_map else None
+        )
         self.user_queue: asyncio.Queue[str] = asyncio.Queue()
         for token in tokens:
             self.user_queue.put_nowait(token)
@@ -102,7 +107,15 @@ class LoadRunner:
             token = self.user_queue.get_nowait()
         seq = await self._next_seq()
         archetype = archetype or pick_archetype(self.config.workload_weights)
-        c_code = get_workload_source(archetype, self.run_id, seq)
+        c_code, assignment_title, actual_category = get_workload_sample(
+            archetype, self.run_id, seq, available_titles=self._available_titles
+        )
+        archetype = actual_category
+        target_assignment_id = (
+            self.assignment_map.get(assignment_title, self.assignment_id)
+            if assignment_title
+            else self.assignment_id
+        )
 
         t0 = time.perf_counter()
         t0_epoch = time.time()
@@ -113,7 +126,7 @@ class LoadRunner:
         try:
             # 1. Post submission to API
             payload = {
-                "assignmentId": self.assignment_id,
+                "assignmentId": target_assignment_id,
                 "sourceCode": c_code,
                 "llmBackend": self.config.llm_backend,
                 "action": "submit",

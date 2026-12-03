@@ -143,6 +143,8 @@ restore_two_node_config() {
     -p "{\"data\":{\"VLLM_GPU_MEMORY_UTILIZATION\":\"$ORIG_MEM\",\"VLLM_MAX_NUM_SEQS\":\"$ORIG_SEQS\"}}" || true
   run_kubectl patch configmap llm-worker-config -n swcp --type=merge \
     -p "{\"data\":{\"LocalLlm__MockEnabled\":\"false\",\"LocalLlm__OverflowBaseUrl\":\"$OVERFLOW_SERVICE_URL\",\"LocalLlm__PrimaryMaxConcurrent\":\"$ORIG_THRESHOLD\",\"LocalLlm__MaxConcurrent\":\"$ORIG_SEQS\",\"LocalLlm__MaxAckPending\":\"$ORIG_MAX_ACK\"}}" || true
+  run_kubectl patch configmap core-api-config -n swcp --type=json \
+    -p '[{"op":"remove","path":"/data/Routing__ForceTarget"}]' >/dev/null 2>&1 || true
   if [ -n "${ORIG_SBX_READY_TIMEOUT:-}" ]; then
     run_kubectl patch configmap c-sandbox-config -n swcp --type=merge \
       -p "{\"data\":{\"SANDBOX_READY_TIMEOUT_S\":\"$ORIG_SBX_READY_TIMEOUT\"}}" || true
@@ -150,11 +152,12 @@ restore_two_node_config() {
     run_kubectl patch configmap c-sandbox-config -n swcp --type=json \
       -p '[{"op":"remove","path":"/data/SANDBOX_READY_TIMEOUT_S"}]' >/dev/null 2>&1 || true
   fi
-  run_kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox -n swcp || true
+  run_kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox deployment/core-api -n swcp || true
+  run_kubectl rollout status deployment/core-api -n swcp --timeout=120s || true
   run_kubectl rollout status deployment/llm-worker -n swcp --timeout=120s || true
   run_kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s || true
-  run_kubectl rollout status deployment/vllm -n swcp --timeout=300s || true
-  run_kubectl rollout status deployment/vllm-overflow -n swcp --timeout=300s || true
+  run_kubectl rollout status deployment/vllm -n swcp --timeout=600s || true
+  run_kubectl rollout status deployment/vllm-overflow -n swcp --timeout=600s || true
 }
 
 on_exit() {
@@ -166,6 +169,7 @@ trap on_exit EXIT INT TERM
 init_local_kubeconfig
 setup_monitoring_endpoints
 measure_inter_node_rtt
+sync_live_vllm_metadata_env
 
 echo "=== Building SWCP Benchmark Container (swcp-benchmarks:latest) ==="
 docker build -t swcp-benchmarks:latest -f benchmarks/Dockerfile benchmarks/
@@ -181,6 +185,10 @@ run_in_container() {
     ${PROMETHEUS_URL:+-e PROMETHEUS_URL="$PROMETHEUS_URL"} \
     ${LOKI_URL:+-e LOKI_URL="$LOKI_URL"} \
     ${INTER_NODE_RTT_MS:+-e INTER_NODE_RTT_MS="$INTER_NODE_RTT_MS"} \
+    ${LLM_MODEL_NAME:+-e LLM_MODEL_NAME="$LLM_MODEL_NAME"} \
+    ${VLLM_GPU_MEMORY_UTILIZATION:+-e VLLM_GPU_MEMORY_UTILIZATION="$VLLM_GPU_MEMORY_UTILIZATION"} \
+    ${VLLM_MAX_NUM_SEQS:+-e VLLM_MAX_NUM_SEQS="$VLLM_MAX_NUM_SEQS"} \
+    ${VLLM_KV_CACHE_DTYPE:+-e VLLM_KV_CACHE_DTYPE="$VLLM_KV_CACHE_DTYPE"} \
     -v "$ROOT/benchmarks/results:/app/results" \
     swcp-benchmarks:latest "$@"
 }
@@ -263,8 +271,11 @@ NEED_RESTORE_CONFIG=1
 # under gVisor complete cleanly instead of triggering 30s SandboxStartError retry storms.
 run_kubectl patch configmap c-sandbox-config -n swcp --type=merge \
   -p '{"data":{"SANDBOX_READY_TIMEOUT_S":"60"}}'
-run_kubectl rollout restart deployment/c-sandbox -n swcp
+run_kubectl patch configmap core-api-config -n swcp --type=merge \
+  -p '{"data":{"Routing__ForceTarget":"local"}}'
+run_kubectl rollout restart deployment/c-sandbox deployment/core-api -n swcp
 run_kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s
+run_kubectl rollout status deployment/core-api -n swcp --timeout=120s
 
 # Ensure pipeline is clean and virtual users are seeded once before starting loop
 drain_pipeline
@@ -291,7 +302,7 @@ for cfg in "${TEST_PAIRS[@]}"; do
   # 2. Restart primary vllm & llm-worker (leave vllm-overflow untouched during single-node sweep)
   run_kubectl rollout restart deployment/vllm deployment/llm-worker -n swcp
   run_kubectl rollout status deployment/llm-worker -n swcp --timeout=120s
-  if ! run_kubectl rollout status deployment/vllm -n swcp --timeout=300s; then
+  if ! run_kubectl rollout status deployment/vllm -n swcp --timeout=600s; then
     echo "Warning: vLLM failed to start within 300s for MEM=$MEM, SEQS=$SEQS (likely OOM). Skipping..." >&2
     continue
   fi
@@ -353,11 +364,14 @@ if [ "$APPLY_WINNER" -eq 1 ] && [ -f "$WINNER_FILE" ]; then
     run_kubectl patch configmap c-sandbox-config -n swcp --type=json \
       -p '[{"op":"remove","path":"/data/SANDBOX_READY_TIMEOUT_S"}]' >/dev/null 2>&1 || true
   fi
-  run_kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox -n swcp
+  run_kubectl patch configmap core-api-config -n swcp --type=json \
+    -p '[{"op":"remove","path":"/data/Routing__ForceTarget"}]' >/dev/null 2>&1 || true
+  run_kubectl rollout restart deployment/vllm deployment/vllm-overflow deployment/llm-worker deployment/c-sandbox deployment/core-api -n swcp
+  run_kubectl rollout status deployment/core-api -n swcp --timeout=120s
   run_kubectl rollout status deployment/llm-worker -n swcp --timeout=120s
   run_kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s
-  run_kubectl rollout status deployment/vllm -n swcp --timeout=300s
-  run_kubectl rollout status deployment/vllm-overflow -n swcp --timeout=300s
+  run_kubectl rollout status deployment/vllm -n swcp --timeout=600s
+  run_kubectl rollout status deployment/vllm-overflow -n swcp --timeout=600s
   WINNER_APPLIED=1
   echo "✓ Both GPUs now running optimal settings: MEM=$BEST_MEM, SEQS=$BEST_SEQS, OverflowThreshold=$BEST_THRESHOLD, MaxAckPending=$BEST_MAX_ACK"
 

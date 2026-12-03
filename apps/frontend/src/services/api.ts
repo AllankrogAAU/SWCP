@@ -1,9 +1,10 @@
-export type LlmBackend = 'azure' | 'local'
+export type LlmBackend = 'routing' | 'azure' | 'local'
 export type SubmissionAction = 'run' | 'hint' | 'submit'
 export type SubmissionStatus =
   | 'PENDING'
   | 'SANDBOX_QUEUED'
   | 'SANDBOX_PROCESSING'
+  | 'ROUTING_QUEUED'
   | 'LLM_QUEUED'
   | 'LLM_PROCESSING'
   | 'COMPLETED'

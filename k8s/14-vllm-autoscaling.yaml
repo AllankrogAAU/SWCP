@@ -47,7 +47,7 @@ spec:
     kind: Deployment
     name: llm-worker
   minReplicaCount: 2
-  maxReplicaCount: 6
+  maxReplicaCount: 4
   cooldownPeriod: 300
   pollingInterval: 15
   advanced:

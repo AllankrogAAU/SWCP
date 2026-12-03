@@ -26,13 +26,13 @@ public sealed record AssignmentResponse(
 public sealed record CreateSubmissionRequest(
     Guid AssignmentId,
     string SourceCode,
-    string LlmBackend = "azure",
+    string LlmBackend = "routing",
     string Action = "submit",
     string StandardInput = "");
 public sealed record CodeActionRequest(
     Guid AssignmentId,
     string SourceCode,
-    string LlmBackend = "azure",
+    string LlmBackend = "routing",
     string StandardInput = "");
 public sealed record SubmissionAcceptedResponse(Guid SubmissionId, SubmissionStatus Status);
 public sealed record SubmissionResponse(

@@ -4,7 +4,6 @@ from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
 import pytest
-from kubernetes.client.rest import ApiException
 
 from contracts import SandboxTask, SandboxTestCase
 from evaluation.evaluator import evaluate
@@ -13,16 +12,9 @@ from sandbox.interface import (
     Limits,
     PermanentSandboxError,
     SandboxError,
-    SandboxStartError,
-)
-from sandbox.k8s_pod import (
-    KubePodSandbox,
-    KubeSandboxProvider,
-    PodConfig,
-    _api_sandbox_error,
-    build_pod_manifest,
 )
 from sandbox.report import parse_report
+from sandbox.runsc_oci import RunscConfig, RunscSandbox, build_oci_spec
 from worker import evaluate_task, handle_message
 
 
@@ -252,18 +244,6 @@ def test_permanent_failure_is_not_retried_by_evaluator() -> None:
     assert not second.destroyed
 
 
-def test_kubernetes_client_errors_are_classified_by_status() -> None:
-    permanent = _api_sandbox_error(
-        "create pod", ApiException(status=403, reason="Forbidden")
-    )
-    transient = _api_sandbox_error(
-        "create pod", ApiException(status=503, reason="Unavailable")
-    )
-
-    assert isinstance(permanent, PermanentSandboxError)
-    assert type(transient) is SandboxError
-
-
 def test_worker_dead_letters_permanent_failure_without_retry(monkeypatch) -> None:
     task = SandboxTask(
         submissionId="00000000-0000-0000-0000-000000000001",
@@ -320,79 +300,6 @@ def test_worker_dead_letters_permanent_failure_without_retry(monkeypatch) -> Non
     ]
 
 
-def test_pod_manifest_is_hardened_and_gvisor() -> None:
-    spec = build_pod_manifest(PodConfig(), "sbx-1")["spec"]
-    container = spec["containers"][0]
-    assert spec["runtimeClassName"] == "gvisor"
-    assert spec["automountServiceAccountToken"] is False
-    assert spec["securityContext"]["runAsNonRoot"] is True
-    assert container["securityContext"]["allowPrivilegeEscalation"] is False
-    assert container["securityContext"]["readOnlyRootFilesystem"] is True
-    assert container["securityContext"]["capabilities"]["drop"] == ["ALL"]
-    assert spec["volumes"][0]["emptyDir"]["medium"] == "Memory"
-    assert spec["imagePullSecrets"] == [{"name": "ghcr-pull-secret"}]
-    preferred = spec["affinity"]["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
-    assert preferred[0]["weight"] == 100
-    assert preferred[0]["preference"]["matchExpressions"][0] == {
-        "key": "node-role.kubernetes.io/control-plane",
-        "operator": "Exists",
-    }
-
-
-def test_pod_manifest_without_image_pull_secret() -> None:
-    spec = build_pod_manifest(PodConfig(image_pull_secret=""), "sbx-1")["spec"]
-    assert "imagePullSecrets" not in spec
-
-
-def test_pod_manifest_without_runtime_class_for_local_dev() -> None:
-    spec = build_pod_manifest(PodConfig(runtime_class=""), "sbx-1")["spec"]
-    assert "runtimeClassName" not in spec
-
-
-def test_pod_sandbox_closes_stdin_after_sending_input(monkeypatch) -> None:
-    class FakeApi:
-        def connect_get_namespaced_pod_exec(self) -> None:
-            pass
-
-    class FakeWebSocket:
-        def __init__(self) -> None:
-            self.input = b""
-            self.closed_channel = None
-            self.stdout = "compile_rc=0\ncompile_ms=1\nrun_rc=0\nrun_ms=1\n"
-            self.closed = False
-
-        def write_stdin(self, data: bytes) -> None:
-            self.input = data
-
-        def close_channel(self, channel: int) -> None:
-            self.closed_channel = channel
-
-        def is_open(self) -> bool:
-            return False
-
-        def peek_stdout(self) -> bool:
-            return bool(self.stdout)
-
-        def read_stdout(self) -> str:
-            output, self.stdout = self.stdout, ""
-            return output
-
-        def close(self) -> None:
-            self.closed = True
-
-    websocket = FakeWebSocket()
-    monkeypatch.setattr("sandbox.k8s_pod.stream", lambda *_args, **_kwargs: websocket)
-    monkeypatch.setattr("sandbox.k8s_pod.client.ApiClient", lambda: object())
-    monkeypatch.setattr("sandbox.k8s_pod.client.CoreV1Api", lambda _api: FakeApi())
-
-    sandbox = KubePodSandbox(PodConfig(), "sbx-1", object())
-    sandbox.run("int main(void) { return 0; }", Limits(), run_stdin="input")
-
-    assert websocket.input.endswith(b"input")
-    assert websocket.closed_channel == 0
-    assert websocket.closed
-
-
 def test_lint_timeout_is_reported_as_text() -> None:
     report = SandboxReport(phase(), phase(124), phase())
     assert evaluate("x", FakeProvider(report)).lint_output == "lint timed out"
@@ -400,248 +307,6 @@ def test_lint_timeout_is_reported_as_text() -> None:
 
 def test_clean_lint_is_empty_string_not_none() -> None:
     assert evaluate("x", FakeProvider(SandboxReport(phase(), phase(), phase()))).lint_output == ""
-
-
-class FakeWaiting:
-    def __init__(self, reason: str, message: str) -> None:
-        self.reason = reason
-        self.message = message
-
-
-class FakeContainerState:
-    def __init__(self, waiting: FakeWaiting | None) -> None:
-        self.waiting = waiting
-
-
-class FakeContainerStatus:
-    def __init__(self, waiting: FakeWaiting | None) -> None:
-        self.state = FakeContainerState(waiting)
-
-
-class FakeCondition:
-    def __init__(self, type_: str, status: str, reason: str, message: str) -> None:
-        self.type = type_
-        self.status = status
-        self.reason = reason
-        self.message = message
-
-
-class FakePodStatus:
-    def __init__(self, phase, conditions=None, container_statuses=None) -> None:
-        self.phase = phase
-        self.conditions = conditions or []
-        self.container_statuses = container_statuses or []
-
-
-class FakePod:
-    def __init__(self, status: FakePodStatus) -> None:
-        self.status = status
-
-
-class FakeEvent:
-    def __init__(self, reason: str, message: str) -> None:
-        self.reason = reason
-        self.message = message
-
-
-class FakeEventList:
-    def __init__(self, items: list[FakeEvent]) -> None:
-        self.items = items
-
-
-class FakeKubeApi:
-    def __init__(self, pod: FakePod, events: list[FakeEvent] | None = None) -> None:
-        self._pod = pod
-        self._events = events or []
-
-    def read_namespaced_pod_status(self, name: str, namespace: str) -> FakePod:
-        return self._pod
-
-    def list_namespaced_event(self, namespace: str, field_selector: str | None = None) -> FakeEventList:
-        return FakeEventList(self._events)
-
-
-def make_provider(api: FakeKubeApi) -> KubeSandboxProvider:
-    provider = object.__new__(KubeSandboxProvider)
-    provider._cfg = PodConfig(ready_timeout_s=0.2)
-    provider._api = api
-    return provider
-
-
-def test_wait_running_succeeds_once_pod_is_running() -> None:
-    provider = make_provider(FakeKubeApi(FakePod(FakePodStatus("Running"))))
-    provider._wait_running("sbx-ok")  # should not raise
-
-
-def test_wait_running_timeout_surfaces_scheduling_diagnostics() -> None:
-    conditions = [
-        FakeCondition("PodScheduled", "False", "Unschedulable", "0/1 nodes match node selector"),
-    ]
-    api = FakeKubeApi(
-        FakePod(FakePodStatus("Pending", conditions=conditions)),
-        events=[FakeEvent("FailedScheduling", "no nodes have the swcp.io/gvisor label")],
-    )
-    provider = make_provider(api)
-    with pytest.raises(SandboxStartError) as excinfo:
-        provider._wait_running("sbx-pending")
-    message = str(excinfo.value)
-    assert "Unschedulable" in message
-    assert "FailedScheduling" in message
-    assert "swcp.io/gvisor" in message
-
-
-def test_wait_running_failed_phase_surfaces_container_wait_reason() -> None:
-    container_statuses = [FakeContainerStatus(FakeWaiting("ImagePullBackOff", "manifest unknown"))]
-    api = FakeKubeApi(FakePod(FakePodStatus("Failed", container_statuses=container_statuses)))
-    provider = make_provider(api)
-    with pytest.raises(SandboxStartError) as excinfo:
-        provider._wait_running("sbx-failed")
-    message = str(excinfo.value)
-    assert "pod entered phase Failed" in message
-    assert "ImagePullBackOff" in message
-
-
-def test_pod_manifest_prefers_owning_worker_node_when_set() -> None:
-    spec = build_pod_manifest(PodConfig(node_name="worker-node"), "sbx-1")["spec"]
-    preferred = spec["affinity"]["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
-    assert preferred[0]["weight"] == 100
-    assert preferred[0]["preference"]["matchExpressions"] == [
-        {
-            "key": "kubernetes.io/hostname",
-            "operator": "In",
-            "values": ["worker-node"],
-        }
-    ]
-
-
-def test_parallel_warm_pool_fill_respects_pool_size_and_cleans_up(monkeypatch) -> None:
-    import threading
-    import time
-
-    created = []
-    destroyed = []
-    max_in_flight = 0
-    in_flight = 0
-    lock = threading.Lock()
-
-    class FakeWarmSandbox:
-        def __init__(self, idx: int) -> None:
-            self.idx = idx
-            self.created_at = time.monotonic()
-
-        def destroy(self) -> None:
-            with lock:
-                destroyed.append(self.idx)
-
-    def fake_create(self):
-        nonlocal in_flight, max_in_flight
-        with lock:
-            in_flight += 1
-            max_in_flight = max(max_in_flight, in_flight)
-        time.sleep(0.05)
-        with lock:
-            in_flight -= 1
-            idx = len(created)
-            sbx = FakeWarmSandbox(idx)
-            created.append(sbx)
-        return sbx
-
-    monkeypatch.setattr("sandbox.k8s_pod.load_kube_config", lambda: None)
-    monkeypatch.setattr("sandbox.k8s_pod._core_api", lambda: object())
-    monkeypatch.setattr(KubeSandboxProvider, "cleanup_stale", lambda self, max_age_s=1800: None)
-    monkeypatch.setattr(KubeSandboxProvider, "_create", fake_create)
-
-    provider = KubeSandboxProvider(PodConfig(), pool_size=4, pool_workers=3)
-    try:
-        deadline = time.monotonic() + 2.0
-        while provider._ready.qsize() < 4 and time.monotonic() < deadline:
-            time.sleep(0.02)
-        time.sleep(0.1)
-        assert provider._ready.qsize() == 4
-        assert len(created) == 4
-        assert max_in_flight >= 2
-    finally:
-        provider.close()
-    assert len(destroyed) == 4
-
-
-def test_pod_manifest_overflow_prefers_non_control_plane_nodes() -> None:
-    spec = build_pod_manifest(
-        PodConfig(node_name="control-node"), "sbx-1", overflow_to_worker=True
-    )["spec"]
-    preferred = spec["affinity"]["nodeAffinity"]["preferredDuringSchedulingIgnoredDuringExecution"]
-    assert preferred[0]["weight"] == 100
-    assert preferred[0]["preference"]["matchExpressions"] == [
-        {
-            "key": "node-role.kubernetes.io/control-plane",
-            "operator": "DoesNotExist",
-        }
-    ]
-
-
-def test_headroom_soft_cap_triggers_spillover_only_above_threshold() -> None:
-    import threading
-
-    class FakeSpec:
-        def __init__(self, node_name: str | None) -> None:
-            self.node_name = node_name
-
-    class FakeNamespacePod:
-        def __init__(self, node_name: str | None, phase: str) -> None:
-            self.spec = FakeSpec(node_name)
-            self.status = FakePodStatus(phase)
-
-    class FakePodList:
-        def __init__(self, items) -> None:
-            self.items = items
-
-    class HeadroomApi:
-        def __init__(self, items) -> None:
-            self._items = items
-
-        def list_namespaced_pod(self, namespace: str) -> FakePodList:
-            return FakePodList(self._items)
-
-    def make_headroom_provider(node_name: str, items: list[FakeNamespacePod]):
-        provider = object.__new__(KubeSandboxProvider)
-        provider._cfg = PodConfig(
-            node_name=node_name,
-            headroom_node="control-node",
-            node_soft_max_pods=2,
-        )
-        provider._api = HeadroomApi(items)
-        provider._headroom_lock = threading.Lock()
-        provider._headroom_checked_at = 0.0
-        provider._headroom_spill = False
-        return provider
-
-    under = make_headroom_provider(
-        "control-node",
-        [
-            FakeNamespacePod("control-node", "Running"),
-            FakeNamespacePod("control-node", "Succeeded"),
-            FakeNamespacePod("worker-node", "Running"),
-        ],
-    )
-    assert under._should_spill_from_headroom_node() is False
-
-    at_cap = make_headroom_provider(
-        "control-node",
-        [
-            FakeNamespacePod("control-node", "Running"),
-            FakeNamespacePod("control-node", "Pending"),
-        ],
-    )
-    assert at_cap._should_spill_from_headroom_node() is True
-
-    non_headroom = make_headroom_provider(
-        "worker-node",
-        [
-            FakeNamespacePod("control-node", "Running"),
-            FakeNamespacePod("control-node", "Running"),
-        ],
-    )
-    assert non_headroom._should_spill_from_headroom_node() is False
 
 
 def test_runsc_oci_spec_is_hardened_and_readonly() -> None:

@@ -23,6 +23,7 @@ public sealed partial class MessagingContractsTests
         var submissionId = Guid.Parse("11111111-2222-3333-4444-555555555555");
         Assert.Equal("11111111-2222-3333-4444-555555555555-sandbox-0", Messaging.SandboxMessageId(submissionId, 0));
         Assert.Equal("11111111-2222-3333-4444-555555555555-llm", Messaging.LlmMessageId(submissionId));
+        Assert.Equal("11111111-2222-3333-4444-555555555555-llm-azure", Messaging.LlmMessageId(submissionId, "azure"));
         Assert.Equal("notifications.11111111-2222-3333-4444-555555555555", Messaging.NotificationSubject(submissionId));
     }
 
@@ -70,6 +71,33 @@ public sealed partial class MessagingContractsTests
         Assert.Equal(10, deserialized.StaticAnalysis[0].Line);
         Assert.Single(deserialized.TestResults);
         Assert.True(deserialized.TestResults[0].Passed);
+    }
+
+    [Fact]
+    public void RoutingContracts_SerializationRoundTrip_PreservesFields()
+    {
+        var sandbox = new SandboxRouterData(
+            new CompilationData(true, "", ""),
+            [new TestResultData(true, "3", "", 0)],
+            "success");
+        var task = new RoutingTask(Guid.NewGuid(), "int main() { return 0; }", sandbox, "00-abc-def-01");
+        var taskJson = JsonSerializer.Serialize(task);
+        var roundTrippedTask = JsonSerializer.Deserialize<RoutingTask>(taskJson);
+        Assert.NotNull(roundTrippedTask);
+        Assert.Equal(task.SubmissionId, roundTrippedTask.SubmissionId);
+        Assert.Equal(task.SourceCode, roundTrippedTask.SourceCode);
+        Assert.Equal(task.Sandbox.Compilation, roundTrippedTask.Sandbox.Compilation);
+        Assert.Equal(task.Sandbox.TestResults, roundTrippedTask.Sandbox.TestResults);
+        Assert.Equal(task.Sandbox.ErrorClassification, roundTrippedTask.Sandbox.ErrorClassification);
+        Assert.Equal(task.TraceParent, roundTrippedTask.TraceParent);
+        using var taskDocument = JsonDocument.Parse(taskJson);
+        Assert.Equal("int main() { return 0; }", taskDocument.RootElement.GetProperty("sourceCode").GetString());
+
+        var result = new RoutingResult(task.SubmissionId, "local");
+        var resultJson = JsonSerializer.Serialize(result);
+        var roundTrippedResult = JsonSerializer.Deserialize<RoutingResult>(resultJson);
+        Assert.NotNull(roundTrippedResult);
+        Assert.Equal(result, roundTrippedResult);
     }
 
     [Fact]

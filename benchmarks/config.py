@@ -45,7 +45,7 @@ class BenchmarkConfig(BaseModel):
     user_prefix: str = "bench_user_"
     password: str = "BenchPass123!"
     assignment_id: str | None = None
-    llm_backend: str = "local"
+    llm_backend: str = "routing"
     hardware_tag: str = Field(default_factory=lambda: os.getenv("HARDWARE_TAG", "rtx5070ti-16gb"))
     suite_name: str = "custom"
     mock_llm_enabled: bool = False
@@ -54,14 +54,24 @@ class BenchmarkConfig(BaseModel):
     )
     notes: str = ""
 
-    # Submission distribution weights:
-    # 40% clean passing primes, 30% compile error, 20% runtime crash/leak, 10% infinite loop
+    # Submission distribution weights (11k SQLite dataset, 14 fine-grained categories):
+    # 40% correct, 20% compile errors, 20% logic errors, 10% pointer errors, 10% infinite loops
     workload_weights: dict[str, float] = Field(
         default_factory=lambda: {
-            "pass": 0.40,
-            "compile_error": 0.30,
-            "runtime_error": 0.20,
-            "infinite_loop": 0.10,
+            "correct": 0.40,
+            "compile_syntax_error": 0.12,
+            "compile_undeclared_error": 0.04,
+            "compile_type_error": 0.04,
+            "branch_condition_error": 0.05,
+            "wrong_constant_or_init_error": 0.04,
+            "early_return_error": 0.04,
+            "arithmetic_operator_error": 0.03,
+            "loop_boundary_error": 0.02,
+            "missing_statement_error": 0.02,
+            "null_pointer_deref": 0.08,
+            "null_struct_pointer_deref": 0.02,
+            "infinite_loop_unconditional": 0.08,
+            "infinite_loop_condition_bug": 0.02,
         }
     )
 

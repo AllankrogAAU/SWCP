@@ -139,6 +139,8 @@ def plot_obj1_bottleneck_stacked(
     enqueue = grouped.get("http_enqueue_ms", grouped.get("mean_enqueue_ms", pd.Series([0.0] * len(steps)))).fillna(0).to_numpy()
     sb_wait = grouped.get("sandbox_queue_wait_ms", grouped.get("p95_sandbox_wait_ms", pd.Series([0.0] * len(steps)))).fillna(0).to_numpy()
     sb_exec = grouped.get("sandbox_exec_ms", grouped.get("p95_sandbox_exec_ms", pd.Series([0.0] * len(steps)))).fillna(0).to_numpy()
+    rt_wait = grouped.get("routing_queue_wait_ms", grouped.get("p95_routing_wait_ms", pd.Series([0.0] * len(steps)))).fillna(0).to_numpy()
+    rt_exec = grouped.get("routing_exec_ms", grouped.get("p95_routing_exec_ms", pd.Series([0.0] * len(steps)))).fillna(0).to_numpy()
     llm_wait = grouped.get("llm_queue_wait_ms", grouped.get("p95_llm_wait_ms", pd.Series([0.0] * len(steps)))).fillna(0).to_numpy()
     llm_exec = grouped.get("llm_exec_ms", grouped.get("p95_llm_exec_ms", pd.Series([0.0] * len(steps)))).fillna(0).to_numpy()
     orch = grouped.get("orchestration_overhead_ms", pd.Series([0.0] * len(steps))).fillna(0).to_numpy()
@@ -146,11 +148,21 @@ def plot_obj1_bottleneck_stacked(
     delivery = grouped.get("delivery_overhead_ms", pd.Series([0.0] * len(steps))).fillna(0).to_numpy()
 
     ax.bar(x, enqueue, width, label="API Enqueue", color="#94a3b8")
-    ax.bar(x, sb_wait, width, bottom=enqueue, label="Sandbox Queue Wait", color="#38bdf8")
-    ax.bar(x, sb_exec, width, bottom=enqueue + sb_wait, label="Sandbox Exec (gVisor)", color="#0284c7")
-    ax.bar(x, llm_wait, width, bottom=enqueue + sb_wait + sb_exec, label="LLM Queue Wait", color="#f97316")
-    ax.bar(x, llm_exec, width, bottom=enqueue + sb_wait + sb_exec + llm_wait, label="vLLM Inference", color="#dc2626")
-    top = enqueue + sb_wait + sb_exec + llm_wait + llm_exec
+    top = enqueue
+    ax.bar(x, sb_wait, width, bottom=top, label="Sandbox Queue Wait", color="#38bdf8")
+    top = top + sb_wait
+    ax.bar(x, sb_exec, width, bottom=top, label="Sandbox Exec (gVisor)", color="#0284c7")
+    top = top + sb_exec
+    if np.any(rt_wait > 0):
+        ax.bar(x, rt_wait, width, bottom=top, label="Router Queue Wait", color="#34d399")
+        top = top + rt_wait
+    if np.any(rt_exec > 0):
+        ax.bar(x, rt_exec, width, bottom=top, label="DeBERTa Routing", color="#10b981")
+        top = top + rt_exec
+    ax.bar(x, llm_wait, width, bottom=top, label="LLM Queue Wait", color="#f97316")
+    top = top + llm_wait
+    ax.bar(x, llm_exec, width, bottom=top, label="vLLM Inference", color="#dc2626")
+    top = top + llm_exec
     if np.any(orch > 0):
         ax.bar(x, orch, width, bottom=top, label="Bus / Orchestration", color="#a855f7")
         top = top + orch
@@ -490,9 +502,9 @@ def plot_obj3_vllm_tuning_matrix(
             "peak_kv_cache_pct": 45.0,
         }])
 
-    x_col = "mean_tok_per_s" if "mean_tok_per_s" in sum_df and sum_df["mean_tok_per_s"].max() > 0 else "achieved_throughput_per_min"
+    x_col = "achieved_throughput_per_min"
     x_vals = sum_df.get(x_col, pd.Series([10.0] * len(sum_df))).fillna(0.0)
-    x_label = "Mean Token Generation Throughput (tokens/s)" if x_col == "mean_tok_per_s" else "Achieved Throughput (submissions/min)"
+    x_label = "Achieved Throughput (submissions/min)"
 
     p95_s = (sum_df.get("p95_e2e_ms", pd.Series([3000.0] * len(sum_df))).fillna(3000.0)) / 1000.0
     label_col = "config_label" if "config_label" in sum_df else ("hardware_tag" if "hardware_tag" in sum_df else "step_label")
@@ -505,6 +517,8 @@ def plot_obj3_vllm_tuning_matrix(
         s=np.clip(kv_pct * 6 + 80, 80, 600),
         c=kv_pct,
         cmap="coolwarm",
+        vmin=0.0,
+        vmax=100.0,
         alpha=0.88,
         edgecolors="black",
         linewidth=1.2,

@@ -114,6 +114,22 @@ class Seeder:
 
         return final_tokens
 
+    async def resolve_assignment_map(self, auth_token: str) -> dict[str, str]:
+        """Fetch available assignments and return a mapping of title -> assignment_id."""
+        async with httpx.AsyncClient(base_url=self.config.target_url, timeout=10.0) as client:
+            resp = await client.get(
+                "/api/assignments",
+                headers={"Authorization": f"Bearer {auth_token}"},
+            )
+            resp.raise_for_status()
+            assignments: list[dict[str, Any]] = resp.json()
+
+        return {
+            str(a["title"]): str(a["id"])
+            for a in assignments
+            if isinstance(a, dict) and a.get("title") and a.get("id")
+        }
+
     async def resolve_assignment_id(self, auth_token: str) -> str:
         """Fetch available assignments and select the optimal benchmark target."""
         if self.config.assignment_id:

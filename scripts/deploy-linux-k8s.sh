@@ -117,6 +117,37 @@ if [ "$IMAGES_ONLY" -eq 0 ]; then
     kubectl apply -f https://raw.githubusercontent.com/NVIDIA/k8s-device-plugin/v0.17.0/deployments/static/nvidia-device-plugin.yml >/dev/null 2>&1 || true
   fi
 
+  if kubectl get daemonset nvidia-device-plugin-daemonset -n kube-system >/dev/null 2>&1; then
+    kubectl apply -f k8s/00-nvidia-time-slicing.yaml >/dev/null 2>&1 || true
+    if ! kubectl get daemonset nvidia-device-plugin-daemonset -n kube-system -o jsonpath='{.spec.template.spec.containers[0].env[?(@.name=="CONFIG_FILE")].value}' 2>/dev/null | grep -q "/etc/nvidia-device-plugin/config.yaml"; then
+      echo "=== Enabling NVIDIA GPU time-slicing (2 replicas per GPU) ==="
+      kubectl patch daemonset nvidia-device-plugin-daemonset -n kube-system --type='strategic' -p '{
+        "spec": {
+          "template": {
+            "spec": {
+              "containers": [{
+                "name": "nvidia-device-plugin-ctr",
+                "env": [
+                  {"name": "FAIL_ON_INIT_ERROR", "value": "false"},
+                  {"name": "CONFIG_FILE", "value": "/etc/nvidia-device-plugin/config.yaml"}
+                ],
+                "volumeMounts": [
+                  {"name": "device-plugin", "mountPath": "/var/lib/kubelet/device-plugins"},
+                  {"name": "config", "mountPath": "/etc/nvidia-device-plugin"}
+                ]
+              }],
+              "volumes": [
+                {"name": "device-plugin", "hostPath": {"path": "/var/lib/kubelet/device-plugins"}},
+                {"name": "config", "configMap": {"name": "nvidia-device-plugin-config"}}
+              ]
+            }
+          }
+        }
+      }' >/dev/null 2>&1 || true
+      kubectl rollout status daemonset/nvidia-device-plugin-daemonset -n kube-system --timeout=60s || true
+    fi
+  fi
+
   if ! kubectl get deployment ingress-nginx-controller -n ingress-nginx >/dev/null 2>&1; then
     echo "=== Ensuring Ingress-NGINX is installed with hostNetwork ==="
     kubectl apply -f https://raw.githubusercontent.com/kubernetes/ingress-nginx/controller-v1.12.1/deploy/static/provider/cloud/deploy.yaml >/dev/null 2>&1 || true
@@ -144,8 +175,8 @@ declare -A IMAGE_MAP
 IMAGE_MAP["core-api"]="ghcr.io/allankrogaau/core-api:latest|apps/coreApi/Dockerfile|."
 IMAGE_MAP["api-gateway"]="ghcr.io/allankrogaau/api-gateway:latest|apps/apiGateway/Dockerfile|."
 IMAGE_MAP["c-sandbox-worker"]="ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
-IMAGE_MAP["c-sandbox-runtime"]="ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
 IMAGE_MAP["llm-worker"]="ghcr.io/allankrogaau/llm-worker:latest|apps/llmWorker/Dockerfile|."
+IMAGE_MAP["deberta-router"]="ghcr.io/allankrogaau/deberta-router:latest|apps/debertaRouter/Dockerfile|apps/debertaRouter"
 IMAGE_MAP["frontend"]="ghcr.io/allankrogaau/frontend:latest|apps/frontend/Dockerfile|apps/frontend"
 IMAGE_MAP["postgres"]="ghcr.io/allankrogaau/postgres:latest|apps/postgres/Dockerfile|apps/postgres"
 
@@ -156,15 +187,14 @@ if [ "$TARGET_SERVICE" = "all" ]; then
     "ghcr.io/allankrogaau/core-api:latest|apps/coreApi/Dockerfile|."
     "ghcr.io/allankrogaau/api-gateway:latest|apps/apiGateway/Dockerfile|."
     "ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
-    "ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
     "ghcr.io/allankrogaau/llm-worker:latest|apps/llmWorker/Dockerfile|."
+    "ghcr.io/allankrogaau/deberta-router:latest|apps/debertaRouter/Dockerfile|apps/debertaRouter"
     "ghcr.io/allankrogaau/frontend:latest|apps/frontend/Dockerfile|apps/frontend"
     "ghcr.io/allankrogaau/postgres:latest|apps/postgres/Dockerfile|apps/postgres"
   )
 elif [ "$TARGET_SERVICE" = "c-sandbox" ]; then
   images_to_build=(
     "ghcr.io/allankrogaau/c-sandbox-worker:latest|apps/cSandbox/Dockerfile.worker|apps/cSandbox"
-    "ghcr.io/allankrogaau/c-sandbox-runtime:latest|apps/cSandbox/Dockerfile|apps/cSandbox"
   )
 elif [ "$TARGET_SERVICE" = "vllm" ]; then
   images_to_build=()
@@ -414,9 +444,7 @@ if [ "$TARGET_SERVICE" = "all" ]; then
     kubectl rollout restart deployment/vllm-overflow -n swcp
     VLLM_RESTARTED=1
   fi
-elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ] || [ "$TARGET_SERVICE" = "c-sandbox-runtime" ]; then
-  echo "Killing existing warm sandbox pods in swcp-sandbox..."
-  kubectl delete pods -n swcp-sandbox --all --grace-period=0 --force >/dev/null 2>&1 || true
+elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ]; then
   echo "Restarting deployment/c-sandbox..."
   kubectl rollout restart deployment/c-sandbox -n swcp
 elif [ "$TARGET_SERVICE" = "vllm" ]; then
@@ -441,7 +469,7 @@ if [ "$TARGET_SERVICE" = "all" ]; then
     kubectl rollout status deployment/vllm -n swcp --timeout=300s
     kubectl rollout status deployment/vllm-overflow -n swcp --timeout=300s
   fi
-elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ] || [ "$TARGET_SERVICE" = "c-sandbox-runtime" ]; then
+elif [ "$TARGET_SERVICE" = "c-sandbox" ] || [ "$TARGET_SERVICE" = "c-sandbox-worker" ]; then
   kubectl rollout status deployment/c-sandbox -n swcp --timeout=120s
 elif [ "$TARGET_SERVICE" = "vllm" ]; then
   kubectl rollout status deployment/llm-worker -n swcp --timeout=120s

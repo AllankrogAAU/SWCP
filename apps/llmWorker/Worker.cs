@@ -198,7 +198,8 @@ public sealed class Worker(
             logger.LogInformation(
                 "Pipeline stage completed {event_name} {stage} {submission_id} {trace_id} {duration_ms} {backend} {llm_target} {attempt} {status} {prompt_tokens} {completion_tokens} {total_tokens} {tokens_per_second}",
                 "pipeline.stage.completed", "llm", task.SubmissionId, traceId, stageTimer.ElapsedMilliseconds,
-                task.Backend, completion.Target ?? task.Backend, attempt, "completed", promptTokens, completionTokens, totalTokens, tokensPerSec);
+                completion.BackendUsed ?? task.Backend, completion.Target ?? task.Backend, attempt, "completed", promptTokens, completionTokens, totalTokens,
+                tokensPerSec);
             await PublishResultAsync(new LlmResult(
                 task.SubmissionId,
                 "success",

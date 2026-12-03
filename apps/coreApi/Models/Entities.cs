@@ -13,6 +13,7 @@ public enum SubmissionStatus
     PENDING,
     SANDBOX_QUEUED,
     SANDBOX_PROCESSING,
+    ROUTING_QUEUED,
     LLM_QUEUED,
     LLM_PROCESSING,
     COMPLETED,

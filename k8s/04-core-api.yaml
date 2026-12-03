@@ -171,6 +171,8 @@ spec:
             - secretRef:
                 name: core-api-secrets
           env:
+            - name: DOTNET_gcServer
+              value: "0"
             - name: POSTGRES_DB
               valueFrom:
                 configMapKeyRef:
@@ -193,7 +195,7 @@ spec:
               cpu: 400m
               memory: 256Mi
             limits:
-              cpu: "1"
+              cpu: "2"
               memory: 512Mi
           securityContext:
             allowPrivilegeEscalation: false
