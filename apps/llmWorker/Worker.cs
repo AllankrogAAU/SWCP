@@ -88,7 +88,7 @@ public sealed class Worker(
                 FilterSubject = subject,
                 AckWait = ackWait,
                 MaxAckPending = maxAckPending,
-                MaxDeliver = 3
+                MaxDeliver = LlmRetryPolicy.MaxDeliveries
             },
             cancellationToken).AsTask();
 
@@ -216,37 +216,38 @@ public sealed class Worker(
         catch (RetryableLlmException exception)
         {
             var deliveryCount = message.Metadata?.NumDelivered ?? 1UL;
-            if (deliveryCount >= 3)
-            {
-                logger.LogError(exception,
-                    "Pipeline stage failed {event_name} {stage} {submission_id} {trace_id} {duration_ms} {backend} {attempt} {status} {error_type}",
-                    "pipeline.stage.failed", "llm", task.SubmissionId,
-                    task.TraceParent?.Split('-') is { Length: 4 } failedTraceParts ? failedTraceParts[1] : null,
-                    stageTimer.ElapsedMilliseconds, task.Backend, deliveryCount, "failed", exception.GetType().Name);
-                await jetStream.PublishAsync(Messaging.LlmTasksDlqSubject, task, cancellationToken: stoppingToken);
-                await PublishResultAsync(new LlmResult(task.SubmissionId, "error", null, null,
-                    $"LLM retries exhausted: {exception.Message}"), stoppingToken, task.TraceParent);
-                await message.AckAsync(cancellationToken: stoppingToken);
-                logger.LogError(exception, "LLM task exhausted retries and was moved to the DLQ for submission {SubmissionId}", task.SubmissionId);
-            }
-            else
-            {
-                logger.LogWarning(exception,
-                    "Pipeline stage retrying {event_name} {stage} {submission_id} {trace_id} {duration_ms} {backend} {attempt} {status} {retry_delay_ms} {error_type}",
-                    "pipeline.stage.retrying", "llm", task.SubmissionId,
-                    task.TraceParent?.Split('-') is { Length: 4 } retryTraceParts ? retryTraceParts[1] : null,
-                    stageTimer.ElapsedMilliseconds, task.Backend, deliveryCount, "retrying",
-                    exception.RetryDelay.TotalMilliseconds, exception.GetType().Name);
-                await message.NakAsync(exception.RetryDelay, stoppingToken);
-            }
+            await LlmRetryPolicy.ExecuteAsync(
+                deliveryCount,
+                exception.RetryDelay,
+                async retryDelay =>
+                {
+                    LlmWorkerDiagnostics.LogRetrying(
+                        logger, exception, task, deliveryCount, stageTimer.ElapsedMilliseconds);
+                    await message.NakAsync(retryDelay, stoppingToken);
+                },
+                async () =>
+                {
+                    LlmWorkerDiagnostics.LogFailed(
+                        logger, exception, task, deliveryCount, stageTimer.ElapsedMilliseconds);
+                    await LlmRetryPolicy.HandleExhaustedAsync(
+                        task,
+                        exception,
+                        async deadLetterTask =>
+                        {
+                            await jetStream.PublishAsync(
+                                Messaging.LlmTasksDlqSubject,
+                                deadLetterTask,
+                                cancellationToken: stoppingToken);
+                        },
+                        result => PublishResultAsync(result, stoppingToken, task.TraceParent),
+                        async () => await message.AckAsync(cancellationToken: stoppingToken));
+                    logger.LogError(exception, "LLM task exhausted retries and was moved to the DLQ for submission {SubmissionId}", task.SubmissionId);
+                });
         }
         catch (Exception exception)
         {
-            logger.LogError(exception,
-                "Pipeline stage failed {event_name} {stage} {submission_id} {trace_id} {duration_ms} {backend} {attempt} {status} {error_type}",
-                "pipeline.stage.failed", "llm", task.SubmissionId,
-                task.TraceParent?.Split('-') is { Length: 4 } errorTraceParts ? errorTraceParts[1] : null,
-                stageTimer.ElapsedMilliseconds, task.Backend, attempt, "failed", exception.GetType().Name);
+            LlmWorkerDiagnostics.LogFailed(
+                logger, exception, task, attempt, stageTimer.ElapsedMilliseconds);
             try
             {
                 await PublishResultAsync(new LlmResult(task.SubmissionId, "error", null, null, exception.Message), stoppingToken, task.TraceParent);

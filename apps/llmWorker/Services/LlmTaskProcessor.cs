@@ -27,7 +27,10 @@ public sealed class RetryableLlmException(TimeSpan retryDelay, Exception innerEx
     public TimeSpan RetryDelay { get; } = retryDelay;
 }
 
-public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFactory httpClientFactory)
+public sealed class LlmTaskProcessor(
+    IConfiguration configuration,
+    IHttpClientFactory httpClientFactory,
+    Func<Uri, AzureKeyCredential, AzureOpenAIClient>? azureClientFactory = null)
 {
     private const string StructuredResponseFormatName = "submission_feedback";
     private const string StructuredResponseSchema = """
@@ -54,6 +57,8 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
                 """;
     private const string PrimaryClientName = "LocalLlm";
     private const string OverflowClientName = "LocalLlmOverflow";
+    private readonly Func<Uri, AzureKeyCredential, AzureOpenAIClient> _azureClientFactory =
+        azureClientFactory ?? (static (endpoint, credential) => new AzureOpenAIClient(endpoint, credential));
     private readonly ConcurrentDictionary<string, (ChatClient Client, string Deployment)> _azureClients = new();
     private readonly string? _overflowBaseUrl = configuration["LocalLlm:OverflowBaseUrl"];
     private readonly SemaphoreSlim _metricsLock = new(1, 1);
@@ -103,7 +108,7 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
                     $"Azure AI Foundry configuration for '{key}' must include Endpoint, ApiKey, and Deployment.");
             }
 
-            var azureClient = new AzureOpenAIClient(new Uri(endpoint), new AzureKeyCredential(apiKey));
+            var azureClient = _azureClientFactory(new Uri(endpoint), new AzureKeyCredential(apiKey));
             return (azureClient.GetChatClient(configuredDeployment), configuredDeployment);
         });
 
@@ -138,7 +143,21 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
         {
             throw new RetryableLlmException(TimeSpan.FromSeconds(30), exception);
         }
-        catch (ClientResultException exception) when (exception.Status >= 500)
+        catch (ClientResultException exception) when (
+            exception.Status == (int)HttpStatusCode.RequestTimeout ||
+            exception.Status >= 500)
+        {
+            throw new RetryableLlmException(TimeSpan.FromSeconds(5), exception);
+        }
+        catch (ClientResultException exception) when (exception.Status == 0)
+        {
+            throw new RetryableLlmException(TimeSpan.FromSeconds(5), exception);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new RetryableLlmException(TimeSpan.FromSeconds(5), exception);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
         {
             throw new RetryableLlmException(TimeSpan.FromSeconds(5), exception);
         }
@@ -193,7 +212,21 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
         };
 
         var clientName = await SelectLocalClientNameAsync(cancellationToken);
-        var (response, target) = await SendLocalCompletionAsync(clientName, payload, cancellationToken);
+        HttpResponseMessage response;
+        string target;
+        try
+        {
+            (response, target) = await SendLocalCompletionAsync(clientName, payload, cancellationToken);
+        }
+        catch (HttpRequestException exception)
+        {
+            throw new RetryableLlmException(TimeSpan.FromSeconds(5), exception);
+        }
+        catch (OperationCanceledException exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new RetryableLlmException(TimeSpan.FromSeconds(5), exception);
+        }
+
         using (response)
         {
             if ((int)response.StatusCode == 429)
@@ -202,7 +235,8 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
                 throw new RetryableLlmException(delay, new HttpRequestException("Local LLM returned 429."));
             }
 
-            if ((int)response.StatusCode >= 500)
+            if (response.StatusCode == HttpStatusCode.RequestTimeout ||
+                (int)response.StatusCode >= 500)
             {
                 throw new RetryableLlmException(TimeSpan.FromSeconds(5), new HttpRequestException($"Local LLM returned {(int)response.StatusCode}."));
             }
@@ -211,9 +245,7 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
             using var document = await response.Content.ReadFromJsonAsync<JsonDocument>(cancellationToken: cancellationToken)
                 ?? throw new InvalidOperationException("Local LLM returned an empty response.");
             var root = document.RootElement;
-            var choice = root.GetProperty("choices")[0];
-            var isLengthFinish = choice.TryGetProperty("finish_reason", out var finishReason) && finishReason.GetString() == "length";
-            var content = choice.GetProperty("message").GetProperty("content").GetString() ?? string.Empty;
+            var content = GetLocalResponseContent(root, out var isLengthFinish);
             if (isLengthFinish)
             {
                 content = RecoverTruncatedJson(content, task);
@@ -243,10 +275,11 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
         if (root.ValueKind != JsonValueKind.Object ||
             !root.TryGetProperty("feedback", out var feedbackElement) ||
             feedbackElement.ValueKind != JsonValueKind.String ||
+            string.IsNullOrWhiteSpace(feedbackElement.GetString()) ||
             !root.TryGetProperty("taskSolved", out var taskSolvedElement) ||
             taskSolvedElement.ValueKind is not (JsonValueKind.True or JsonValueKind.False or JsonValueKind.Null))
         {
-            throw new JsonException("The LLM response must contain string feedback and a boolean-or-null taskSolved field.");
+            throw new JsonException("The LLM response must contain non-empty string feedback and a boolean-or-null taskSolved field.");
         }
 
         bool? taskSolved = taskSolvedElement.ValueKind switch
@@ -265,6 +298,40 @@ public sealed class LlmTaskProcessor(IConfiguration configuration, IHttpClientFa
             usage,
             taskSolved,
             target);
+    }
+
+    private static string GetLocalResponseContent(JsonElement root, out bool isLengthFinish)
+    {
+        isLengthFinish = false;
+        if (root.ValueKind != JsonValueKind.Object ||
+            !root.TryGetProperty("choices", out var choices) ||
+            choices.ValueKind != JsonValueKind.Array ||
+            choices.GetArrayLength() == 0)
+        {
+            throw new JsonException("The local LLM response must contain at least one choice.");
+        }
+
+        var choice = choices[0];
+        if (choice.ValueKind != JsonValueKind.Object ||
+            !choice.TryGetProperty("message", out var message) ||
+            message.ValueKind != JsonValueKind.Object ||
+            !message.TryGetProperty("content", out var contentElement) ||
+            contentElement.ValueKind != JsonValueKind.String)
+        {
+            throw new JsonException("The local LLM response choice must contain string message content.");
+        }
+
+        if (choice.TryGetProperty("finish_reason", out var finishReason))
+        {
+            if (finishReason.ValueKind != JsonValueKind.String)
+            {
+                throw new JsonException("The local LLM response finish_reason must be a string.");
+            }
+
+            isLengthFinish = finishReason.GetString() == "length";
+        }
+
+        return contentElement.GetString() ?? string.Empty;
     }
 
     private static string RecoverTruncatedJson(string content, LlmTask task)
