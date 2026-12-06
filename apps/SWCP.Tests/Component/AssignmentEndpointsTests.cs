@@ -105,4 +105,63 @@ public sealed class AssignmentEndpointsTests : IClassFixture<CoreApiTestFixture>
         var response = await _client.SendAsync(request);
         Assert.Equal(HttpStatusCode.BadRequest, response.StatusCode);
     }
+
+    [Fact]
+    public async Task TeacherOnlyAssignmentOperations_AsStudent_Return403Forbidden()
+    {
+        var student = await _fixture.SeedUserAsync($"student_role_{Guid.NewGuid():N}"[..20], "pass123", UserRole.Student);
+        var assignment = await _fixture.SeedAssignmentAsync("Protected Assignment", harnessSource: "int main(void) { return 0; }");
+        var token = _fixture.GenerateJwt(student);
+
+        using var getHarnessReq = new HttpRequestMessage(HttpMethod.Get, $"/api/assignments/{assignment.Id}/harness");
+        getHarnessReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var getHarnessResp = await _client.SendAsync(getHarnessReq);
+        Assert.Equal(HttpStatusCode.Forbidden, getHarnessResp.StatusCode);
+
+        using var putTestsReq = new HttpRequestMessage(HttpMethod.Put, $"/api/assignments/{assignment.Id}/test-cases");
+        putTestsReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        putTestsReq.Content = JsonContent.Create(new ReplaceAssignmentTestCasesRequest(
+            JsonDocument.Parse("""[{"stdin":"","expectedStdout":"ok\n","timeoutMilliseconds":1000,"memoryLimitMegabytes":64}]""").RootElement));
+        var putTestsResp = await _client.SendAsync(putTestsReq);
+        Assert.Equal(HttpStatusCode.Forbidden, putTestsResp.StatusCode);
+
+        using var putHarnessReq = new HttpRequestMessage(HttpMethod.Put, $"/api/assignments/{assignment.Id}/harness");
+        putHarnessReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        putHarnessReq.Content = JsonContent.Create(new ReplaceAssignmentHarnessRequest("int main(void) { return 1; }"));
+        var putHarnessResp = await _client.SendAsync(putHarnessReq);
+        Assert.Equal(HttpStatusCode.Forbidden, putHarnessResp.StatusCode);
+    }
+
+    [Fact]
+    public async Task TeacherOnlyAssignmentOperations_AsTeacher_Return200OkAndPersistUpdates()
+    {
+        var teacher = await _fixture.SeedUserAsync($"teacher_ops_{Guid.NewGuid():N}"[..20], "pass123", UserRole.Teacher);
+        var assignment = await _fixture.SeedAssignmentAsync("Editable Assignment", harnessSource: "int main(void) { return 0; }");
+        var token = _fixture.GenerateJwt(teacher);
+
+        using var getHarnessReq = new HttpRequestMessage(HttpMethod.Get, $"/api/assignments/{assignment.Id}/harness");
+        getHarnessReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        var getHarnessResp = await _client.SendAsync(getHarnessReq);
+        Assert.Equal(HttpStatusCode.OK, getHarnessResp.StatusCode);
+        var harnessBody = await getHarnessResp.Content.ReadFromJsonAsync<AssignmentHarnessResponse>();
+        Assert.Equal("int main(void) { return 0; }", harnessBody?.HarnessSource);
+
+        using var putTestsReq = new HttpRequestMessage(HttpMethod.Put, $"/api/assignments/{assignment.Id}/test-cases");
+        putTestsReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        putTestsReq.Content = JsonContent.Create(new ReplaceAssignmentTestCasesRequest(
+            JsonDocument.Parse("""[{"stdin":"1\n","expectedStdout":"2\n","timeoutMilliseconds":1500,"memoryLimitMegabytes":64}]""").RootElement));
+        var putTestsResp = await _client.SendAsync(putTestsReq);
+        Assert.Equal(HttpStatusCode.OK, putTestsResp.StatusCode);
+        var updatedAssignment = await putTestsResp.Content.ReadFromJsonAsync<AssignmentResponse>();
+        Assert.NotNull(updatedAssignment);
+        Assert.Equal(1, updatedAssignment.TestCases.GetArrayLength());
+
+        using var putHarnessReq = new HttpRequestMessage(HttpMethod.Put, $"/api/assignments/{assignment.Id}/harness");
+        putHarnessReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);
+        putHarnessReq.Content = JsonContent.Create(new ReplaceAssignmentHarnessRequest("int main(void) { return 42; }"));
+        var putHarnessResp = await _client.SendAsync(putHarnessReq);
+        Assert.Equal(HttpStatusCode.OK, putHarnessResp.StatusCode);
+        var updatedHarness = await putHarnessResp.Content.ReadFromJsonAsync<AssignmentHarnessResponse>();
+        Assert.Equal("int main(void) { return 42; }", updatedHarness?.HarnessSource);
+    }
 }

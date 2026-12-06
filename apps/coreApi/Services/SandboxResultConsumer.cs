@@ -117,6 +117,16 @@ public sealed class SandboxResultConsumer(
             return;
         }
 
+        if (submission.Status is SubmissionStatus.COMPLETED
+            or SubmissionStatus.FAILED
+            or SubmissionStatus.ROUTING_QUEUED
+            or SubmissionStatus.LLM_QUEUED
+            or SubmissionStatus.LLM_PROCESSING)
+        {
+            logger.LogInformation("Ignoring duplicate or late sandbox result for submission {SubmissionId} ({Status})", submission.Id, submission.Status);
+            return;
+        }
+
         logger.LogInformation(
             "Pipeline stage result received {event_name} {stage} {submission_id} {trace_id} {status} {outcome}",
             "pipeline.stage.result_received", "sandbox", submission.Id,
@@ -152,12 +162,6 @@ public sealed class SandboxResultConsumer(
                 "completed", submission.LlmBackend,
                 result.Compilation.Success ? "sandbox_run_completed" : "sandbox_compile_failed");
             await events.PublishAsync(submission, "completed", "Sandbox run completed", 100, cancellationToken, traceParent);
-            return;
-        }
-
-        if (submission.Status is SubmissionStatus.COMPLETED or SubmissionStatus.FAILED)
-        {
-            logger.LogInformation("Ignoring sandbox result for terminal submission {SubmissionId} ({Status})", submission.Id, submission.Status);
             return;
         }
 
