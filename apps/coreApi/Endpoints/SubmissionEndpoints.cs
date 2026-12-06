@@ -43,7 +43,12 @@ public static class SubmissionEndpoints
         var traceParent = Activity.Current?.Id ?? Messaging.CurrentOrNewTraceParent();
         var logger = loggerFactory.CreateLogger("coreApi.SubmissionEndpoints");
 
-        if (request.SourceCode.Length == 0 || System.Text.Encoding.UTF8.GetByteCount(request.SourceCode) > 1_000_000)
+        if (request.AssignmentId == Guid.Empty)
+        {
+            return Results.BadRequest(new { error = "AssignmentId is required." });
+        }
+
+        if (string.IsNullOrEmpty(request.SourceCode) || System.Text.Encoding.UTF8.GetByteCount(request.SourceCode) > 1_000_000)
         {
             return Results.BadRequest(new { error = "Source code must be non-empty and at most 1 MB UTF-8." });
         }
@@ -54,13 +59,13 @@ public static class SubmissionEndpoints
             return Results.BadRequest(new { error = "Standard input must be a string of at most 64 KB UTF-8." });
         }
 
-        var backend = request.LlmBackend.Trim().ToLowerInvariant();
+        var backend = request.LlmBackend?.Trim().ToLowerInvariant();
         if (backend is not ("routing" or "azure" or "local"))
         {
             return Results.BadRequest(new { error = "LlmBackend must be 'routing', 'azure', or 'local'." });
         }
 
-        var action = request.Action.Trim().ToLowerInvariant();
+        var action = request.Action?.Trim().ToLowerInvariant();
         if (action is not ("submit" or "hint" or "run"))
         {
             return Results.BadRequest(new { error = "Action must be 'submit', 'hint', or 'run'." });
@@ -198,7 +203,12 @@ public static class SubmissionEndpoints
         SubmissionEvents events,
         ILoggerFactory loggerFactory,
         CancellationToken cancellationToken) =>
-        Create(new CreateSubmissionRequest(request.AssignmentId, request.SourceCode, request.LlmBackend, "hint"),
+        Create(new CreateSubmissionRequest(
+                request.AssignmentId,
+                request.SourceCode,
+                request.LlmBackend,
+                "hint",
+                request.StandardInput),
             principal, database, publisher, events, loggerFactory, cancellationToken);
 
     private static Task<IResult> Run(

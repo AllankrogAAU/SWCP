@@ -16,25 +16,62 @@ namespace SWCP.Tests.Component;
 
 public class FakeNatsTaskPublisher : NatsTaskPublisher
 {
+    private readonly Lock _sync = new();
     public List<SandboxTask> PublishedSandboxTasks { get; } = [];
     public List<RoutingTask> PublishedRoutingTasks { get; } = [];
     public List<LlmTask> PublishedLlmTasks { get; } = [];
 
     public override Task PublishSandboxTaskAsync(SandboxTask task, CancellationToken cancellationToken, int attempt = 0)
     {
-        PublishedSandboxTasks.Add(task);
+        lock (_sync)
+        {
+            PublishedSandboxTasks.Add(task);
+        }
         return Task.CompletedTask;
     }
 
     public override Task PublishRoutingTaskAsync(RoutingTask task, CancellationToken cancellationToken, int attempt = 0)
     {
-        PublishedRoutingTasks.Add(task);
+        lock (_sync)
+        {
+            PublishedRoutingTasks.Add(task);
+        }
         return Task.CompletedTask;
     }
 
     public override Task PublishLlmTaskAsync(LlmTask task, CancellationToken cancellationToken)
     {
-        PublishedLlmTasks.Add(task);
+        lock (_sync)
+        {
+            PublishedLlmTasks.Add(task);
+        }
+        return Task.CompletedTask;
+    }
+}
+
+public sealed class FakeSubmissionEvents : SubmissionEvents
+{
+    private readonly Lock _sync = new();
+    public List<SubmissionNotification> PublishedNotifications { get; } = [];
+
+    public override Task PublishAsync(
+        Submission submission,
+        string eventType,
+        string message,
+        int percentComplete,
+        CancellationToken cancellationToken,
+        string? traceParent = null)
+    {
+        lock (_sync)
+        {
+            PublishedNotifications.Add(new SubmissionNotification(
+                submission.Id,
+                eventType,
+                submission.Status.ToString(),
+                message,
+                percentComplete,
+                DateTimeOffset.UtcNow));
+        }
         return Task.CompletedTask;
     }
 }
@@ -43,6 +80,7 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
 {
     private readonly string _tempKeyDir;
     public FakeNatsTaskPublisher TaskPublisher { get; } = new();
+    public FakeSubmissionEvents SubmissionEvents { get; } = new();
     public string DatabaseName { get; } = $"TestDb_{Guid.NewGuid():N}";
 
     public CoreApiTestFixture()
@@ -80,7 +118,7 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
             services.AddSingleton<NatsTaskPublisher>(TaskPublisher);
 
             services.RemoveAll<SubmissionEvents>();
-            services.AddSingleton<SubmissionEvents>(new SubmissionEvents());
+            services.AddSingleton<SubmissionEvents>(SubmissionEvents);
 
             // Remove NATS background consumers during in-process component tests
             var hostedServices = services
@@ -118,7 +156,11 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
         return user;
     }
 
-    public async Task<Assignment> SeedAssignmentAsync(string title, string? taskFocus = null)
+    public async Task<Assignment> SeedAssignmentAsync(
+        string title,
+        string? taskFocus = null,
+        IReadOnlyList<SandboxTestCase>? testCases = null,
+        string? harnessSource = null)
     {
         using var scope = Services.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<CoreDbContext>();
@@ -129,7 +171,8 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
             Title = title,
             Description = "Test Assignment Description",
             TaskFocus = taskFocus ?? string.Empty,
-            TestCasesJson = "[]",
+            TestCasesJson = testCases is null ? "[]" : System.Text.Json.JsonSerializer.Serialize(testCases),
+            HarnessSource = harnessSource,
             CreatedAtUtc = DateTimeOffset.UtcNow
         };
         db.Assignments.Add(assignment);

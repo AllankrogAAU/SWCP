@@ -45,9 +45,11 @@ public static class SubmissionPromptBuilder
 
     private sealed record TestPromptProjection(
         [property: JsonPropertyName("index")] int Index,
+        [property: JsonPropertyName("expectedStdout")] string? ExpectedStdout,
         [property: JsonPropertyName("stdout")] string? Stdout,
         [property: JsonPropertyName("stderr")] string? Stderr,
         [property: JsonPropertyName("exitCode")] int? ExitCode,
+        [property: JsonPropertyName("timedOut")] bool? TimedOut,
         [property: JsonPropertyName("durationMilliseconds")] long? DurationMilliseconds,
         [property: JsonPropertyName("memoryConsumedMegabytes")] double? MemoryConsumedMegabytes);
 
@@ -138,13 +140,14 @@ public static class SubmissionPromptBuilder
             "This is a compact sandbox summary. Test counts include all tests; detailed test entries are included " +
             "only for failures. Successful tests are therefore represented by the passed count, while resource maxima " +
             "may come from a successful test.\n" +
-            JsonSerializer.Serialize(CreateSandboxPromptProjection(sandboxResult), SandboxPromptJsonOptions);
+            JsonSerializer.Serialize(CreateSandboxPromptProjection(assignment, sandboxResult), SandboxPromptJsonOptions);
 
         return new SubmissionPrompt(systemPrompt, userPrompt, evaluationMode, sandboxFailed, parameters);
     }
 
-    private static SandboxPromptProjection CreateSandboxPromptProjection(SandboxResult sandboxResult)
+    private static SandboxPromptProjection CreateSandboxPromptProjection(Assignment assignment, SandboxResult sandboxResult)
     {
+        var configuredTests = ParseConfiguredTests(assignment.TestCasesJson);
         var tests = sandboxResult.TestResults;
         var maxDuration = tests
             .Select((test, index) => (test.DurationMilliseconds, Index: index))
@@ -161,9 +164,11 @@ public static class SubmissionPromptBuilder
             .Where(item => !item.test.Passed)
             .Select(item => new TestPromptProjection(
                 item.Index,
+                item.Index < configuredTests.Count ? TruncateIfNeeded(configuredTests[item.Index].ExpectedStdout) : null,
                 TrimOutput(item.test.Stdout),
                 TrimOutput(item.test.Stderr),
                 item.test.ExitCode,
+                item.test.ExitCode == 124 ? true : null,
                 item.test.DurationMilliseconds,
                 item.test.MemoryConsumedMegabytes))
             .ToArray();
@@ -189,6 +194,23 @@ public static class SubmissionPromptBuilder
                 : sandboxResult.ErrorClassification);
     }
 
+    private static IReadOnlyList<SandboxTestCase> ParseConfiguredTests(string? testCasesJson)
+    {
+        if (string.IsNullOrWhiteSpace(testCasesJson))
+        {
+            return [];
+        }
+
+        try
+        {
+            return JsonSerializer.Deserialize<List<SandboxTestCase>>(testCasesJson) ?? [];
+        }
+        catch (JsonException)
+        {
+            return [];
+        }
+    }
+
     private static string? TrimOutput(string? output)
     {
         if (string.IsNullOrEmpty(output))
@@ -196,6 +218,11 @@ public static class SubmissionPromptBuilder
             return null;
         }
 
+        return TruncateIfNeeded(output);
+    }
+
+    private static string TruncateIfNeeded(string output)
+    {
         if (output.Length <= MaxOutputCharacters)
         {
             return output;
