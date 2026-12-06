@@ -136,7 +136,24 @@ public sealed class LlmTaskProcessor(
             var usage = result.Usage is null
                 ? null
                 : new LlmTokenUsage(result.Usage.InputTokenCount, result.Usage.OutputTokenCount, result.Usage.TotalTokenCount);
-            var content = result.Content.Count > 0 ? result.Content[0].Text : string.Empty;
+            string content;
+            try
+            {
+                content = result.Content.Count > 0 ? result.Content[0].Text : string.Empty;
+            }
+            catch (Exception exception) when (
+                exception is ArgumentOutOfRangeException or NullReferenceException)
+            {
+                throw new JsonException(
+                    "Azure AI Foundry returned a malformed completion envelope.",
+                    exception);
+            }
+
+            if (string.IsNullOrWhiteSpace(content))
+            {
+                throw new JsonException("Azure AI Foundry returned a missing or empty completion message.");
+            }
+
             return ParseCompletion(content, usage, task, "azure");
         }
         catch (ClientResultException exception) when (exception.Status == (int)HttpStatusCode.TooManyRequests)

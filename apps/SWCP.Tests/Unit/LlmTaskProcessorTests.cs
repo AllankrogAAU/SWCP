@@ -620,6 +620,89 @@ public sealed class LlmTaskProcessorTests
             processor.CompleteAsync(TestTask("azure"), CancellationToken.None));
     }
 
+    private static string AzureMalformedEnvelope(string scenario) =>
+        scenario switch
+        {
+            "invalid-json" => "{",
+            "missing-choices" => """
+                {
+                  "id": "chatcmpl-test",
+                  "object": "chat.completion",
+                  "created": 1730000000,
+                  "model": "test-model"
+                }
+                """,
+            "empty-choices" => """
+                {
+                  "id": "chatcmpl-test",
+                  "object": "chat.completion",
+                  "created": 1730000000,
+                  "model": "test-model",
+                  "choices": []
+                }
+                """,
+            "missing-message" => """
+                {
+                  "id": "chatcmpl-test",
+                  "object": "chat.completion",
+                  "created": 1730000000,
+                  "model": "test-model",
+                  "choices": [{ "index": 0, "finish_reason": "stop" }]
+                }
+                """,
+            "missing-content" => """
+                {
+                  "id": "chatcmpl-test",
+                  "object": "chat.completion",
+                  "created": 1730000000,
+                  "model": "test-model",
+                  "choices": [{
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": { "role": "assistant" }
+                  }]
+                }
+                """,
+            "empty-content" => """
+                {
+                  "id": "chatcmpl-test",
+                  "object": "chat.completion",
+                  "created": 1730000000,
+                  "model": "test-model",
+                  "choices": [{
+                    "index": 0,
+                    "finish_reason": "stop",
+                    "message": { "role": "assistant", "content": "" }
+                  }]
+                }
+                """,
+            _ => throw new ArgumentOutOfRangeException(nameof(scenario))
+        };
+
+    /// <summary>
+    /// Verifies malformed Azure transport envelopes are rejected for invalid JSON and missing or
+    /// empty choice/message/content fields, not just for invalid JSON inside a valid message.
+    /// </summary>
+    [Theory]
+    [InlineData("invalid-json")]
+    [InlineData("missing-choices")]
+    [InlineData("empty-choices")]
+    [InlineData("missing-message")]
+    [InlineData("missing-content")]
+    [InlineData("empty-content")]
+    public async Task CompleteAsync_AzureMalformedProviderEnvelope_Throws(string scenario)
+    {
+        var handler = new AzureResponseHandler((_, _) =>
+            Task.FromResult(JsonResponse(HttpStatusCode.OK, AzureMalformedEnvelope(scenario))));
+        var processor = new LlmTaskProcessor(
+            AzureConfiguration(),
+            new StubHttpClientFactory(),
+            (endpoint, credential) => FakeAzureClient(endpoint, credential, handler));
+
+        await Assert.ThrowsAnyAsync<JsonException>(() =>
+            processor.CompleteAsync(TestTask("azure"), CancellationToken.None));
+    }
+
     /// <summary>
     /// Verifies Azure throttling and server failures are classified as retryable with the
     /// configured provider-specific delays.

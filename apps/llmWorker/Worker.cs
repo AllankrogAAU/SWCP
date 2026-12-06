@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Diagnostics;
 using NATS.Client.Core;
 using NATS.Client.JetStream;
 using NATS.Client.JetStream.Models;
@@ -8,13 +7,33 @@ using llmWorker.Services;
 
 namespace llmWorker;
 
-public sealed class Worker(
-    ILogger<Worker> logger,
-    NatsConnection nats,
-    INatsJSContext jetStream,
-    LlmTaskProcessor processor,
-    IConfiguration? configuration = null) : BackgroundService
+public sealed class Worker : BackgroundService
 {
+    private readonly ILogger<Worker> logger;
+    private readonly NatsConnection nats;
+    private readonly INatsJSContext jetStream;
+    private readonly IConfiguration? configuration;
+    private readonly LlmTaskMessageHandler messageHandler;
+
+    public Worker(
+        ILogger<Worker> logger,
+        NatsConnection nats,
+        INatsJSContext jetStream,
+        LlmTaskProcessor processor,
+        IConfiguration? configuration = null)
+    {
+        this.logger = logger;
+        this.nats = nats;
+        this.jetStream = jetStream;
+        this.configuration = configuration;
+        messageHandler = new LlmTaskMessageHandler(
+            logger,
+            processor.CompleteAsync,
+            PublishWorkStartedAsync,
+            PublishResultAsync,
+            PublishDeadLetterAsync);
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         var localMaxConcurrent = Math.Max(1,
@@ -172,96 +191,42 @@ public sealed class Worker(
             return;
         }
 
-        var stageTimer = Stopwatch.StartNew();
         var attempt = message.Metadata?.NumDelivered ?? 1UL;
-        var traceId = task.TraceParent?.Split('-') is { Length: 4 } traceParts ? traceParts[1] : null;
-        try
-        {
-            logger.LogInformation(
-                "Pipeline stage started {event_name} {stage} {submission_id} {trace_id} {backend} {attempt} {status}",
-                "pipeline.stage.started", "llm", task.SubmissionId, traceId, task.Backend, attempt, "processing");
-            var headers = new NatsHeaders();
-            if (!string.IsNullOrWhiteSpace(task.TraceParent))
-            {
-                headers.Add(Messaging.TraceParentHeader, task.TraceParent);
-            }
-            await nats.PublishAsync(Messaging.WorkStartedSubject, new SubmissionWorkStarted(
-                task.SubmissionId, "llm-worker", "llm", DateTimeOffset.UtcNow), headers: headers, cancellationToken: stoppingToken);
-            var completion = await processor.CompleteAsync(task, stoppingToken);
-            stageTimer.Stop();
-            var promptTokens = completion.TokenUsage?.PromptTokens;
-            var completionTokens = completion.TokenUsage?.CompletionTokens;
-            var totalTokens = completion.TokenUsage?.TotalTokens;
-            var tokensPerSec = completionTokens > 0 && stageTimer.ElapsedMilliseconds > 0
-                ? Math.Round((double)completionTokens.Value / (stageTimer.ElapsedMilliseconds / 1000.0), 1)
-                : 0.0;
-            logger.LogInformation(
-                "Pipeline stage completed {event_name} {stage} {submission_id} {trace_id} {duration_ms} {backend} {llm_target} {attempt} {status} {prompt_tokens} {completion_tokens} {total_tokens} {tokens_per_second}",
-                "pipeline.stage.completed", "llm", task.SubmissionId, traceId, stageTimer.ElapsedMilliseconds,
-                completion.BackendUsed ?? task.Backend, completion.Target ?? task.Backend, attempt, "completed", promptTokens, completionTokens, totalTokens,
-                tokensPerSec);
-            await PublishResultAsync(new LlmResult(
-                task.SubmissionId,
-                "success",
-                completion.FeedbackMarkdown,
-                completion.TokenUsage,
-                null,
-                completion.TaskSolved), stoppingToken, task.TraceParent);
-            await message.AckAsync(cancellationToken: stoppingToken);
-        }
-        catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (RetryableLlmException exception)
-        {
-            var deliveryCount = message.Metadata?.NumDelivered ?? 1UL;
-            await LlmRetryPolicy.ExecuteAsync(
-                deliveryCount,
-                exception.RetryDelay,
-                async retryDelay =>
-                {
-                    LlmWorkerDiagnostics.LogRetrying(
-                        logger, exception, task, deliveryCount, stageTimer.ElapsedMilliseconds);
-                    await message.NakAsync(retryDelay, stoppingToken);
-                },
-                async () =>
-                {
-                    LlmWorkerDiagnostics.LogFailed(
-                        logger, exception, task, deliveryCount, stageTimer.ElapsedMilliseconds);
-                    await LlmRetryPolicy.HandleExhaustedAsync(
-                        task,
-                        exception,
-                        async deadLetterTask =>
-                        {
-                            await jetStream.PublishAsync(
-                                Messaging.LlmTasksDlqSubject,
-                                deadLetterTask,
-                                cancellationToken: stoppingToken);
-                        },
-                        result => PublishResultAsync(result, stoppingToken, task.TraceParent),
-                        async () => await message.AckAsync(cancellationToken: stoppingToken));
-                    logger.LogError(exception, "LLM task exhausted retries and was moved to the DLQ for submission {SubmissionId}", task.SubmissionId);
-                });
-        }
-        catch (Exception exception)
-        {
-            LlmWorkerDiagnostics.LogFailed(
-                logger, exception, task, attempt, stageTimer.ElapsedMilliseconds);
-            try
-            {
-                await PublishResultAsync(new LlmResult(task.SubmissionId, "error", null, null, exception.Message), stoppingToken, task.TraceParent);
-                await message.AckAsync(cancellationToken: stoppingToken);
-            }
-            catch (Exception publishException)
-            {
-                logger.LogError(publishException, "Could not publish failure result for submission {SubmissionId}", task.SubmissionId);
-                await message.NakAsync(TimeSpan.FromSeconds(5), stoppingToken);
-            }
-        }
+        await messageHandler.HandleAsync(
+            task,
+            attempt,
+            stoppingToken,
+            cancellationToken => message.AckAsync(cancellationToken: cancellationToken).AsTask(),
+            (delay, cancellationToken) => message.NakAsync(delay, cancellationToken).AsTask());
     }
 
-    private Task PublishResultAsync(LlmResult result, CancellationToken cancellationToken, string? traceParent)
+    private Task PublishWorkStartedAsync(
+        SubmissionWorkStarted workStarted,
+        string? traceParent,
+        CancellationToken cancellationToken)
+    {
+        var headers = new NatsHeaders();
+        if (!string.IsNullOrWhiteSpace(traceParent))
+        {
+            headers.Add(Messaging.TraceParentHeader, traceParent);
+        }
+
+        return nats.PublishAsync(
+            Messaging.WorkStartedSubject,
+            workStarted,
+            headers: headers,
+            cancellationToken: cancellationToken).AsTask();
+    }
+
+    private async Task PublishDeadLetterAsync(LlmTask task, CancellationToken cancellationToken)
+    {
+        await jetStream.PublishAsync(
+            Messaging.LlmTasksDlqSubject,
+            task,
+            cancellationToken: cancellationToken);
+    }
+
+    private Task PublishResultAsync(LlmResult result, string? traceParent, CancellationToken cancellationToken)
     {
         var headers = new NatsHeaders
         {

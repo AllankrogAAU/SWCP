@@ -1,7 +1,11 @@
+import contextlib
 import unittest
 import json
+import sys
+import types
+from unittest.mock import patch
 
-from router import backend_for_class, format_model_input, prepare_sandbox_data
+from router import DebertaSubmissionRouter, backend_for_class, format_model_input, prepare_sandbox_data
 
 
 class DebertaRouterTests(unittest.TestCase):
@@ -47,6 +51,53 @@ class DebertaRouterTests(unittest.TestCase):
     def test_rejects_unknown_classifier_classes(self) -> None:
         with self.assertRaises(ValueError):
             backend_for_class(2)
+
+    def test_route_batch_maps_fake_classifier_predictions_to_backends(self) -> None:
+        class FakeTokenizer:
+            def __init__(self) -> None:
+                self.items: list[str] = []
+
+            def __call__(self, items: list[str], **kwargs: object) -> dict[str, object]:
+                self.items = items
+                return {"input_ids": object()}
+
+        class FakeModel:
+            config = types.SimpleNamespace(max_position_embeddings=128)
+
+            def __init__(self) -> None:
+                self.calls = 0
+
+            def __call__(self, **encoded: object) -> types.SimpleNamespace:
+                self.calls += 1
+                return types.SimpleNamespace(logits=[0, 1])
+
+        torch_stub = types.ModuleType("torch")
+        setattr(torch_stub, "inference_mode", contextlib.nullcontext)
+        setattr(torch_stub, "argmax", lambda logits, dim: types.SimpleNamespace(
+            tolist=lambda: logits
+        ))
+        tokenizer = FakeTokenizer()
+        model = FakeModel()
+        router = DebertaSubmissionRouter(tokenizer, model)
+        sandbox_data = {
+            "compilation": {"success": True, "stderr": "", "stdout": ""},
+            "testResults": [],
+            "errorClassification": None,
+        }
+
+        with patch.dict(sys.modules, {"torch": torch_stub}):
+            routes = router.route_batch(
+                [
+                    ("int main() { return 0; }", sandbox_data),
+                    ("int main() { return 1; }", sandbox_data),
+                ]
+            )
+
+        self.assertEqual(["azure", "local"], routes)
+        self.assertEqual(1, model.calls)
+        self.assertEqual(2, len(tokenizer.items))
+        self.assertEqual("int main() { return 0; }", json.loads(tokenizer.items[0])["source_code"])
+        self.assertEqual("int main() { return 1; }", json.loads(tokenizer.items[1])["source_code"])
 
 
 if __name__ == "__main__":
