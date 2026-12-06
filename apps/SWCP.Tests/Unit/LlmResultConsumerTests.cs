@@ -60,10 +60,10 @@ public sealed class LlmResultConsumerTests
             fixture.Services.GetRequiredService<IServiceScopeFactory>(),
             fixture.Services.GetRequiredService<SubmissionEvents>());
 
-        await consumer.ProcessResultAsync(
-            new LlmResult(submissionId, "success", "Local hint", new LlmTokenUsage(10, 5, 15), null, false),
-            null,
-            CancellationToken.None);
+        var result = new LlmResult(
+            submissionId, "success", "Local hint", new LlmTokenUsage(10, 5, 15), null, false);
+        await consumer.ProcessResultAsync(result, null, CancellationToken.None);
+        await consumer.ProcessResultAsync(result, null, CancellationToken.None);
 
         using var verifyScope = fixture.Services.CreateScope();
         var verifyDb = verifyScope.ServiceProvider.GetRequiredService<CoreDbContext>();
@@ -73,6 +73,7 @@ public sealed class LlmResultConsumerTests
         Assert.Equal(SubmissionStatus.COMPLETED, submission.Status);
         Assert.Equal("Local hint", submission.LlmFeedback);
         Assert.False(submission.TaskSolved);
+        Assert.Single(fixture.SubmissionEvents.PublishedNotifications);
     }
 
     [Fact]

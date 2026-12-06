@@ -485,3 +485,6 @@ $RECYCLE.BIN/
 # Benchmark results and local token caches
 benchmarks/results/
 !benchmarks/results/.gitkeep
+benchmarking_2/results/
+!benchmarking_2/results/.gitkeep
+routing-replay-results/

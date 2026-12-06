@@ -5,7 +5,7 @@ from types import SimpleNamespace
 
 import pytest
 
-from contracts import SandboxTask, SandboxTestCase
+from contracts import SandboxResult, SandboxTask, SandboxTestCase
 from evaluation.evaluator import evaluate
 from evaluation.result import EvaluationResult, PhaseResult, SandboxReport, Status
 from sandbox.interface import (
@@ -316,6 +316,92 @@ def test_worker_dead_letters_permanent_failure_without_retry(monkeypatch) -> Non
         "sandbox.tasks.dlq",
         "sandbox.results",
     ]
+
+
+def test_worker_retries_transient_failures_then_dead_letters(monkeypatch, caplog) -> None:
+    task = SandboxTask(
+        submissionId="00000000-0000-0000-0000-000000000003",
+        assignmentId="00000000-0000-0000-0000-000000000004",
+        source="int main(void) { return 0; }",
+        compilerFlags=[],
+        testCases=[],
+    )
+
+    class FakeMessage:
+        data = task.model_dump_json().encode("utf-8")
+        headers = {}
+
+        def __init__(self) -> None:
+            self.metadata = SimpleNamespace(num_delivered=1)
+            self.ack_count = 0
+            self.nak_count = 0
+
+        async def ack(self) -> None:
+            self.ack_count += 1
+
+        async def nak(self) -> None:
+            self.nak_count += 1
+
+    class FakeConnection:
+        async def publish(self, *_args, **_kwargs) -> None:
+            pass
+
+    class FakeJetStream:
+        def __init__(self) -> None:
+            self.published = []
+
+        async def publish(self, subject, data, **kwargs) -> None:
+            self.published.append((subject, data, kwargs))
+
+    delays = []
+
+    async def record_delay(delay: float) -> None:
+        delays.append(delay)
+
+    def fail_evaluation(*_args):
+        raise RuntimeError("temporary sandbox failure")
+
+    monkeypatch.setattr("worker.evaluate_task", fail_evaluation)
+    monkeypatch.setattr("worker.asyncio.sleep", record_delay)
+    monkeypatch.setattr("worker.random.random", lambda: 0.0)
+    message = FakeMessage()
+    jetstream = FakeJetStream()
+
+    async def run() -> None:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            for attempt in (1, 2, 3):
+                message.metadata.num_delivered = attempt
+                await handle_message(
+                    message, FakeConnection(), jetstream, object(), executor
+                )
+
+    asyncio.run(run())
+
+    assert delays == [2.0, 4.0]
+    assert message.nak_count == 2
+    assert message.ack_count == 1
+    assert [subject for subject, _, _ in jetstream.published] == [
+        "sandbox.tasks.dlq",
+        "sandbox.results",
+    ]
+
+    dead_letter, result_message = jetstream.published
+    assert dead_letter[1] == message.data
+    assert dead_letter[2]["headers"]["Nats-Msg-Id"] == (
+        f"{task.submissionId}-sandbox-dlq"
+    )
+    result = SandboxResult.model_validate_json(result_message[1])
+    assert result.errorClassification == "worker-error:sandbox worker retries exhausted"
+    assert result_message[2]["headers"]["Nats-Msg-Id"] == (
+        f"{task.submissionId}-sandbox-result"
+    )
+    exhausted_log = next(
+        record
+        for record in caplog.records
+        if getattr(record, "event_name", None) == "pipeline.stage.failed"
+    )
+    assert exhausted_log.submission_id == str(task.submissionId)
+    assert exhausted_log.attempt == 3
 
 
 def test_lint_timeout_is_reported_as_text() -> None:
