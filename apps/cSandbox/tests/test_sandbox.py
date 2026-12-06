@@ -126,6 +126,24 @@ def test_run_timeout_has_no_exit_code() -> None:
     assert result.status is Status.RUN_TIMEOUT and result.exit_code is None
 
 
+def test_abnormal_runtime_exit_is_preserved() -> None:
+    result = evaluate("x", FakeProvider(SandboxReport(phase(), phase(), phase(137))))
+    assert result.status is Status.SUCCESS
+    assert result.exit_code == 137
+    assert result.test_runs == ()
+
+
+def test_wrong_output_is_reported_per_test_case() -> None:
+    cases = [SandboxTestCase(stdin="ignored", expectedStdout="expected\n", timeoutMilliseconds=2000, memoryLimitMegabytes=64)]
+    report = SandboxReport(phase(), phase(), None, (phase(rc=0, out="actual\n"),))
+
+    result = evaluate("x", FakeProvider(report), test_cases=cases)
+
+    assert result.status is Status.SUCCESS
+    assert result.test_runs == report.test_runs
+    assert result.test_runs[0].stdout != cases[0].expectedStdout
+
+
 def test_test_case_timeout_is_reported() -> None:
     cases = [SandboxTestCase(stdin="", expectedStdout="ok\n", timeoutMilliseconds=2000, memoryLimitMegabytes=64)]
     report = SandboxReport(phase(), phase(), None, (phase(rc=124, ms=2000),))
@@ -316,6 +334,12 @@ def test_runsc_oci_spec_is_hardened_and_readonly() -> None:
     assert spec["process"]["user"] == {"uid": 10001, "gid": 10001}
     assert spec["process"]["noNewPrivileges"] is True
     assert spec["process"]["capabilities"]["effective"] == []
+    limits = {limit["type"]: limit for limit in spec["process"]["rlimits"]}
+    assert limits["RLIMIT_AS"]["hard"] == 512 * 1024 * 1024
+    assert limits["RLIMIT_FSIZE"]["hard"] == cfg.fsize_limit_bytes
+    assert limits["RLIMIT_NPROC"]["hard"] == cfg.nproc_limit
+    assert limits["RLIMIT_NOFILE"]["hard"] == cfg.nofile_limit
+    assert limits["RLIMIT_CORE"]["hard"] == 0
     tmp_mount = next(m for m in spec["mounts"] if m["destination"] == "/tmp")
     assert tmp_mount["source"] == "/tmp/sbx-1/work"
     assert "rw" in tmp_mount["options"] and "nosuid" in tmp_mount["options"]
