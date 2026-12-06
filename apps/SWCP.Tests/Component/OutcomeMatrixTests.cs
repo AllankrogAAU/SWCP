@@ -218,6 +218,10 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
         Assert.Equal(SubmissionStatus.SANDBOX_QUEUED, accepted.Status);
 
         var sandboxTask = Assert.Single(_fixture.TaskPublisher.PublishedSandboxTasks, t => t.SubmissionId == accepted.SubmissionId);
+        var traceParent = Assert.IsType<string>(sandboxTask.TraceParent);
+        var traceParts = traceParent.Split('-');
+        Assert.Equal(4, traceParts.Length);
+        Assert.Matches("^[0-9a-f]{32}$", traceParts[1]);
         var sandboxResult = BuildOutcomeSandboxResult(equivalenceClass, accepted.SubmissionId, abnormalExitCode);
 
         var sandboxConsumer = new SandboxResultConsumer(
@@ -238,6 +242,7 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
         }
 
         var routingTask = Assert.Single(_fixture.TaskPublisher.PublishedRoutingTasks, t => t.SubmissionId == accepted.SubmissionId);
+        Assert.Equal(traceParent, routingTask.TraceParent);
         Assert.DoesNotContain(_fixture.TaskPublisher.PublishedLlmTasks, t => t.SubmissionId == accepted.SubmissionId);
 
         var routingConsumer = new RoutingResultConsumer(
@@ -259,6 +264,7 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
         }
 
         var llmTask = Assert.Single(_fixture.TaskPublisher.PublishedLlmTasks, t => t.SubmissionId == accepted.SubmissionId);
+        Assert.Equal(traceParent, llmTask.TraceParent);
         Assert.Equal(action, llmTask.EvaluationMode);
 
         var expectedFeedback = $"Guidance for {equivalenceClass} ({action}).";
@@ -296,6 +302,11 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
             .ToList();
         var terminalNotification = Assert.Single(terminalNotifications);
         Assert.Equal("completed", terminalNotification.EventType);
+        var terminalEvent = Assert.Single(
+            _fixture.SubmissionEvents.PublishedEvents,
+            item => item.Notification.SubmissionId == accepted.SubmissionId &&
+                item.Notification.EventType is "completed" or "failed");
+        Assert.Equal(traceParent, terminalEvent.TraceParent);
 
         using var getReq = new HttpRequestMessage(HttpMethod.Get, $"/api/submissions/{accepted.SubmissionId}");
         getReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", token);

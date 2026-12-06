@@ -1,3 +1,4 @@
+import asyncio
 import contextlib
 import unittest
 import json
@@ -6,9 +7,115 @@ import types
 from unittest.mock import patch
 
 from router import DebertaSubmissionRouter, backend_for_class, format_model_input, prepare_sandbox_data
+from worker import process_batch
+
+
+class FakeMessage:
+    def __init__(self, data: bytes, headers: dict[str, str]) -> None:
+        self.data = data
+        self.headers = headers
+        self.metadata = None
+        self.acknowledged = False
+
+    async def ack(self) -> None:
+        self.acknowledged = True
+
+
+class FakeJetStream:
+    def __init__(self) -> None:
+        self.published: list[tuple[str, bytes, dict[str, str] | None]] = []
+
+    async def publish(
+        self,
+        subject: str,
+        payload: bytes,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.published.append((subject, payload, headers))
 
 
 class DebertaRouterTests(unittest.TestCase):
+    def test_process_batch_logs_and_propagates_trace_id(self) -> None:
+        trace_parent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+        message = FakeMessage(
+            json.dumps(
+                {
+                    "submissionId": "submission-123",
+                    "sourceCode": "int main(void) { return 0; }",
+                    "sandbox": {},
+                }
+            ).encode(),
+            {"traceparent": trace_parent},
+        )
+        jetstream = FakeJetStream()
+
+        with (
+            self.assertLogs("deberta-router", level="INFO") as captured,
+            patch("worker.touch_health_file"),
+        ):
+            asyncio.run(process_batch([message], jetstream, None))
+
+        events = [json.loads(record.getMessage()) for record in captured.records]
+        self.assertEqual(
+            ["pipeline.stage.started", "pipeline.stage.completed"],
+            [event["event_name"] for event in events],
+        )
+        for event in events:
+            self.assertEqual("submission-123", event["submission_id"])
+            self.assertEqual("routing", event["stage"])
+            self.assertEqual("0123456789abcdef0123456789abcdef", event["trace_id"])
+
+        subject, payload, headers = jetstream.published[0]
+        self.assertEqual("routing.results", subject)
+        self.assertEqual(trace_parent, headers["traceparent"])
+        self.assertEqual("submission-123", json.loads(payload)["submissionId"])
+        self.assertTrue(message.acknowledged)
+
+    def test_process_batch_failure_log_includes_submission_stage_and_trace(self) -> None:
+        trace_parent = "00-0123456789abcdef0123456789abcdef-0123456789abcdef-01"
+        message = FakeMessage(
+            json.dumps(
+                {
+                    "submissionId": "submission-456",
+                    "sourceCode": "int main(void) { return 0; }",
+                    "sandbox": {},
+                }
+            ).encode(),
+            {"traceparent": trace_parent},
+        )
+        jetstream = FakeJetStream()
+
+        class FailingRouter:
+            def route_batch(self, items: list[object]) -> list[str]:
+                if items:
+                    raise RuntimeError("classifier unavailable")
+                return []
+
+        with (
+            self.assertLogs("deberta-router", level="ERROR") as captured,
+            patch("worker.touch_health_file"),
+        ):
+            asyncio.run(process_batch([message], jetstream, FailingRouter()))
+
+        failure_events = [
+            json.loads(record.getMessage())
+            for record in captured.records
+            if record.getMessage().startswith("{")
+        ]
+        failure_event = next(
+            event for event in failure_events
+            if event["event_name"] == "pipeline.stage.failed"
+        )
+        self.assertEqual("submission-456", failure_event["submission_id"])
+        self.assertEqual("routing", failure_event["stage"])
+        self.assertEqual("0123456789abcdef0123456789abcdef", failure_event["trace_id"])
+        self.assertEqual("failed", failure_event["status"])
+        subject, payload, headers = jetstream.published[0]
+        self.assertEqual("routing.results", subject)
+        self.assertEqual(trace_parent, headers["traceparent"])
+        self.assertIn("error", json.loads(payload))
+        self.assertTrue(message.acknowledged)
+
     def test_formats_ablation_input_like_training_pipeline(self) -> None:
         source_code = "int main() { return 0; }"
         sandbox_payload = {

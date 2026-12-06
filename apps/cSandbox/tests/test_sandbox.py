@@ -1,5 +1,6 @@
 import asyncio
 import base64
+import json
 from concurrent.futures import ThreadPoolExecutor
 from types import SimpleNamespace
 
@@ -15,7 +16,7 @@ from sandbox.interface import (
 )
 from sandbox.report import parse_report
 from sandbox.runsc_oci import RunscConfig, RunscSandbox, build_oci_spec
-from worker import evaluate_task, handle_message
+from worker import JsonLogFormatter, evaluate_task, handle_message
 
 
 def b64(text: str) -> str:
@@ -325,6 +326,7 @@ def test_worker_retries_transient_failures_then_dead_letters(monkeypatch, caplog
         source="int main(void) { return 0; }",
         compilerFlags=[],
         testCases=[],
+        traceParent="00-0123456789abcdef0123456789abcdef-0123456789abcdef-01",
     )
 
     class FakeMessage:
@@ -401,7 +403,13 @@ def test_worker_retries_transient_failures_then_dead_letters(monkeypatch, caplog
         if getattr(record, "event_name", None) == "pipeline.stage.failed"
     )
     assert exhausted_log.submission_id == str(task.submissionId)
+    assert exhausted_log.stage == "sandbox"
+    assert exhausted_log.traceparent == task.traceParent
     assert exhausted_log.attempt == 3
+    formatted_log = json.loads(JsonLogFormatter().format(exhausted_log))
+    assert formatted_log["submission_id"] == str(task.submissionId)
+    assert formatted_log["stage"] == "sandbox"
+    assert formatted_log["trace_id"] == "0123456789abcdef0123456789abcdef"
 
 
 def test_lint_timeout_is_reported_as_text() -> None:

@@ -60,6 +60,7 @@ public sealed class FakeSubmissionEvents : SubmissionEvents
 {
     private readonly Lock _sync = new();
     public List<SubmissionNotification> PublishedNotifications { get; } = [];
+    public List<(SubmissionNotification Notification, string? TraceParent)> PublishedEvents { get; } = [];
 
     public override Task PublishAsync(
         Submission submission,
@@ -71,13 +72,15 @@ public sealed class FakeSubmissionEvents : SubmissionEvents
     {
         lock (_sync)
         {
-            PublishedNotifications.Add(new SubmissionNotification(
+            var notification = new SubmissionNotification(
                 submission.Id,
                 eventType,
                 submission.Status.ToString(),
                 message,
                 percentComplete,
-                DateTimeOffset.UtcNow));
+                DateTimeOffset.UtcNow);
+            PublishedNotifications.Add(notification);
+            PublishedEvents.Add((notification, traceParent));
         }
         return Task.CompletedTask;
     }

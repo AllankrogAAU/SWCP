@@ -59,3 +59,11 @@ jobs:
               env:
                   SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
               run: '"$RUNNER_TEMP/sonar/dotnet-sonarscanner" end /d:sonar.token="$SONAR_TOKEN"'
+
+            - name: Upload OpenCover report
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: api-opencover-branch-coverage
+                  path: ${{ github.workspace }}/apps/**/TestResults/**/coverage.opencover.xml
+                  if-no-files-found: warn

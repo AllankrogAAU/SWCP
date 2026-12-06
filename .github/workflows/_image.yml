@@ -26,6 +26,10 @@ jobs:
         with:
           python-version: '3.12'
 
+      - name: Install router test dependency
+        if: inputs.service == 'debertaRouter'
+        run: python -m pip install nats-py==2.11.0
+
       - name: Test DeBERTa routing helpers
         if: inputs.service == 'debertaRouter'
         working-directory: apps/debertaRouter

@@ -75,7 +75,7 @@ async def process_batch(
     jetstream: Any,
     model_router: DebertaSubmissionRouter | None,
 ) -> None:
-    parsed_items: list[tuple[Any, dict[str, Any], str | None]] = []
+    parsed_items: list[tuple[Any, dict[str, Any], str | None, str | None]] = []
     now = datetime.now(UTC)
     stage_started = time.perf_counter()
 
@@ -83,6 +83,8 @@ async def process_batch(
         payload = json.loads(message.data.decode("utf-8"))
         submission_id = payload["submissionId"]
         trace_parent = (message.headers or {}).get("traceparent") or payload.get("traceParent")
+        trace_parts = trace_parent.split("-") if trace_parent else []
+        trace_id = trace_parts[1] if len(trace_parts) == 4 else None
         queue_wait_ms = 0.0
         msg_ts = getattr(getattr(message, "metadata", None), "timestamp", None)
         if msg_ts is not None:
@@ -96,13 +98,14 @@ async def process_batch(
                     "event_name": "pipeline.stage.started",
                     "stage": "routing",
                     "submission_id": str(submission_id),
+                    "trace_id": trace_id,
                     "queue_wait_ms": queue_wait_ms,
                     "batch_size": len(messages),
                     "status": "processing",
                 }
             )
         )
-        parsed_items.append((message, payload, trace_parent))
+        parsed_items.append((message, payload, trace_parent, trace_id))
 
     payloads = [item[1] for item in parsed_items]
     try:
@@ -119,7 +122,7 @@ async def process_batch(
                 results.append({"submissionId": submission_id, "route": None, "error": str(exc)})
 
     duration_ms = round((time.perf_counter() - stage_started) * 1000.0, 2)
-    for (message, payload, trace_parent), result in zip(parsed_items, results, strict=True):
+    for (message, payload, trace_parent, trace_id), result in zip(parsed_items, results, strict=True):
         submission_id = payload["submissionId"]
         headers = {"Nats-Msg-Id": f"{submission_id}-routing-result"}
         if trace_parent:
@@ -130,19 +133,25 @@ async def process_batch(
             headers=headers,
         )
         await message.ack()
-        logger.info(
-            json.dumps(
-                {
-                    "event_name": "pipeline.stage.completed",
-                    "stage": "routing",
-                    "submission_id": str(submission_id),
-                    "duration_ms": duration_ms,
-                    "batch_size": len(messages),
-                    "route": result.get("route"),
-                    "status": "completed" if result.get("error") is None else "failed",
-                }
-            )
-        )
+        event = {
+            "event_name": (
+                "pipeline.stage.failed"
+                if result.get("error") is not None
+                else "pipeline.stage.completed"
+            ),
+            "stage": "routing",
+            "submission_id": str(submission_id),
+            "trace_id": trace_id,
+            "duration_ms": duration_ms,
+            "batch_size": len(messages),
+            "route": result.get("route"),
+            "status": "failed" if result.get("error") is not None else "completed",
+        }
+        if result.get("error") is not None:
+            event["error_type"] = "classification_error"
+            logger.error(json.dumps(event))
+        else:
+            logger.info(json.dumps(event))
     touch_health_file()
 
 

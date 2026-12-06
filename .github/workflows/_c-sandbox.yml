@@ -31,7 +31,7 @@ jobs:
             - name: Build sandbox worker image
               run: docker build -f Dockerfile.worker -t c-sandbox-worker:latest .
             - name: Unit tests with coverage
-              run: python -m pytest tests -v --cov=. --cov-report=xml:coverage.xml
+              run: python -m pytest tests -v --cov=. --cov-branch --cov-report=term-missing --cov-report=xml:coverage.xml
 
             - name: SonarQube analysis
               uses: SonarSource/sonarqube-scan-action@v5
@@ -39,3 +39,11 @@ jobs:
                   SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
               with:
                   projectBaseDir: apps/cSandbox
+
+            - name: Upload branch coverage report
+              if: always()
+              uses: actions/upload-artifact@v4
+              with:
+                  name: c-sandbox-branch-coverage
+                  path: ${{ github.workspace }}/apps/cSandbox/coverage.xml
+                  if-no-files-found: warn

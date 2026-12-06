@@ -51,10 +51,20 @@ jobs:
         with:
           filters: |
             frontend: 'apps/frontend/**'  
-            api: 'apps/apiGateway/**'
+            api:
+              - 'apps/apiGateway/**'
+              - 'apps/coreApi/**'
+              - 'apps/llmWorker/**'
+              - 'apps/SWCP.Contracts/**'
+              - 'apps/SWCP.Tests/**'
+              - '.github/workflows/_api.yml'
             cloudllm: 'apps/llmWorker/**'
-            deberta-router: 'apps/debertaRouter/**'
-            c-sandbox: 'apps/cSandbox/**'
+            deberta-router:
+              - 'apps/debertaRouter/**'
+              - '.github/workflows/_image.yml'
+            c-sandbox:
+              - 'apps/cSandbox/**'
+              - '.github/workflows/_c-sandbox.yml'
             postgres: 'apps/postgres/**'
             docker:
               - '**/Dockerfile'
