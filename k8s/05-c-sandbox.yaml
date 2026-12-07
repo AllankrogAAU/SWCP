@@ -30,8 +30,7 @@ spec:
                 matchExpressions:
                   - key: node-role.kubernetes.io/control-plane
                     operator: Exists
-      serviceAccountName: c-sandbox-worker
-      automountServiceAccountToken: true
+      automountServiceAccountToken: false
       terminationGracePeriodSeconds: 60
       imagePullSecrets:
         - name: ghcr-pull-secret
@@ -79,10 +78,10 @@ spec:
           resources:
             requests:
               cpu: 1250m
-              memory: 512Mi
+              memory: 384Mi
             limits:
               cpu: "6"
-              memory: 2Gi
+              memory: 1Gi
           startupProbe:
             exec:
               command: ["sh", "-c", "test -f /tmp/healthy"]

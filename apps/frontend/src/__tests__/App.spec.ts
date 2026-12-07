@@ -120,7 +120,7 @@ describe('App', () => {
     await wrapper.get('[data-test="submit"]').trigger('click')
     await flushPromises()
 
-    expect(api.submitSource).toHaveBeenCalledWith('assignment-id', expect.any(String), 'azure')
+    expect(api.submitSource).toHaveBeenCalledWith('assignment-id', expect.any(String), 'routing')
     expect(api.streamSubmissionEvents).toHaveBeenCalledWith(
       'submission-id',
       expect.any(Function),
@@ -171,7 +171,7 @@ describe('App', () => {
     })
     await wrapper.get('[data-test="hint"]').trigger('click')
     await flushPromises()
-    expect(api.requestHint).toHaveBeenCalledWith('assignment-id', expect.any(String), 'azure')
+    expect(api.requestHint).toHaveBeenCalledWith('assignment-id', expect.any(String), 'routing')
     expect(api.getSubmission).toHaveBeenCalledWith('hint-id')
     expect(wrapper.text()).toContain('Try checking the loop condition.')
 
@@ -191,7 +191,7 @@ describe('App', () => {
     expect(api.runSource).toHaveBeenCalledWith(
       'assignment-id',
       expect.any(String),
-      'azure',
+      'routing',
       '2 3\n',
     )
     expect(api.getSubmission).toHaveBeenCalledWith('run-id')

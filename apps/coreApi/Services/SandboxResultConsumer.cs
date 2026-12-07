@@ -99,7 +99,7 @@ public sealed class SandboxResultConsumer(
         }
     }
 
-    private async Task ProcessResultAsync(SandboxResult result, string? traceParent, CancellationToken cancellationToken)
+    public async Task ProcessResultAsync(SandboxResult result, string? traceParent, CancellationToken cancellationToken)
     {
         using var activity = ActivitySource.StartActivity(
             "process sandbox.results",
@@ -163,12 +163,37 @@ public sealed class SandboxResultConsumer(
 
         var assignment = submission.Assignment
             ?? throw new InvalidOperationException($"Assignment {submission.AssignmentId} was not found.");
-        var prompt = SubmissionPromptBuilder.Build(assignment, submission, result);
 
+        if (submission.LlmBackend == "routing")
+        {
+            var sandboxData = SandboxErrorClassifier.BuildRouterData(result, out var category);
+            submission.Status = SubmissionStatus.ROUTING_QUEUED;
+            await database.SaveChangesAsync(cancellationToken);
+
+            var routeQueueTimer = Stopwatch.StartNew();
+            await publisher.PublishRoutingTaskAsync(
+                new RoutingTask(submission.Id, submission.SourceCode, sandboxData, traceParent),
+                cancellationToken);
+            logger.LogInformation(
+                "Pipeline stage queued {event_name} {stage} {submission_id} {trace_id} {queue_publish_ms} {status} {error_type}",
+                "pipeline.stage.queued", "routing", submission.Id,
+                traceParent?.Split('-') is { Length: 4 } routeTraceParts ? routeTraceParts[1] : null,
+                routeQueueTimer.ElapsedMilliseconds, "queued", category);
+            await events.PublishAsync(
+                submission,
+                "routing_queued",
+                "Routing submission to AI model",
+                65,
+                cancellationToken,
+                traceParent);
+            return;
+        }
+
+        var prompt = SubmissionPromptBuilder.Build(assignment, submission, result);
         submission.Status = SubmissionStatus.LLM_QUEUED;
         await database.SaveChangesAsync(cancellationToken);
 
-        var queueTimer = System.Diagnostics.Stopwatch.StartNew();
+        var queueTimer = Stopwatch.StartNew();
         await publisher.PublishLlmTaskAsync(
             new LlmTask(submission.Id, submission.LlmBackend, prompt.SystemPrompt, prompt.UserPrompt,
                 prompt.Parameters, traceParent, prompt.EvaluationMode, prompt.SandboxFailed),

@@ -271,3 +271,18 @@ wait_for_worker_baseline() {
     sleep 5
   done
 }
+
+sync_live_vllm_metadata_env() {
+  local raw
+  raw=$(run_kubectl get configmap vllm-config -n swcp -o 'jsonpath={.data.LLM_MODEL_NAME}|{.data.VLLM_GPU_MEMORY_UTILIZATION}|{.data.VLLM_MAX_NUM_SEQS}|{.data.VLLM_KV_CACHE_DTYPE}' 2>/dev/null || true)
+  local m_name="" g_mem="" m_seqs="" kv_dt=""
+  if [ -n "$raw" ]; then
+    IFS='|' read -r m_name g_mem m_seqs kv_dt <<< "$raw"
+  fi
+  LLM_MODEL_NAME="${m_name:-$(read_env_var "LLM_MODEL_NAME" "qwen3-14b-awq")}"
+  VLLM_GPU_MEMORY_UTILIZATION="${g_mem:-$(read_env_var "VLLM_GPU_MEMORY_UTILIZATION" "0.86")}"
+  VLLM_MAX_NUM_SEQS="${m_seqs:-$(read_env_var "VLLM_MAX_NUM_SEQS" "24")}"
+  VLLM_KV_CACHE_DTYPE="${kv_dt:-$(read_env_var "VLLM_KV_CACHE_DTYPE" "fp8")}"
+  export LLM_MODEL_NAME VLLM_GPU_MEMORY_UTILIZATION VLLM_MAX_NUM_SEQS VLLM_KV_CACHE_DTYPE
+  echo "✓ Live vLLM config: model=$LLM_MODEL_NAME, mem=$VLLM_GPU_MEMORY_UTILIZATION, seqs=$VLLM_MAX_NUM_SEQS, kv=$VLLM_KV_CACHE_DTYPE"
+}

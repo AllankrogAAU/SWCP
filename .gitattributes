@@ -1,0 +1,2 @@
+apps/debertaRouter/models/assignment_title+staticAnalysis+compilation_exitCode/** filter=lfs diff=lfs merge=lfs -text
+apps/debertaRouter/models/assignment_title+staticAnalysis+compilation_exitCode/.gitkeep !filter !diff !merge text

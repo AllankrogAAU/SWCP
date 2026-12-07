@@ -30,7 +30,6 @@ from sandbox.interface import (
     PermanentSandboxError,
     SandboxConfigurationError,
 )
-from sandbox.k8s_pod import KubeSandboxProvider, PodConfig
 from sandbox.runsc_oci import RunscConfig, RunscSandboxProvider
 
 NATS_URL = os.getenv("NATS_URL", "nats://localhost:4222")
@@ -38,10 +37,7 @@ TASK_STREAM = "SANDBOX_TASKS"
 TASK_SUBJECT = "sandbox.tasks"
 TASK_DURABLE = "c-sandbox-workers"
 RESULT_SUBJECT = "sandbox.results"
-SANDBOX_BACKEND = os.getenv("SANDBOX_BACKEND", "runsc").strip().lower()
 MAX_CONCURRENT = int(os.getenv("SANDBOX_MAX_CONCURRENT", "8"))
-POOL_SIZE = int(os.getenv("SANDBOX_POOL_SIZE", "4"))
-POOL_WORKERS = max(1, int(os.getenv("SANDBOX_POOL_WORKERS", "3")))
 MAX_ACK_PENDING = int(os.getenv("SANDBOX_MAX_ACK_PENDING", "512"))
 MAX_DELIVERIES = 3
 MAX_RESULT_PUBLISH_ATTEMPTS = 3
@@ -411,18 +407,8 @@ async def run_worker() -> None:
         )
     consumer = await jetstream.pull_subscribe_bind(TASK_DURABLE, stream=TASK_STREAM)
 
-    provider: KubeSandboxProvider | RunscSandboxProvider
     try:
-        if SANDBOX_BACKEND == "k8s":
-            provider = KubeSandboxProvider(
-                PodConfig.from_env(), pool_size=POOL_SIZE, pool_workers=POOL_WORKERS
-            )
-        elif SANDBOX_BACKEND == "runsc":
-            provider = RunscSandboxProvider(RunscConfig.from_env())
-        else:
-            raise SandboxConfigurationError(
-                f"Unsupported sandbox backend: {SANDBOX_BACKEND}"
-            )
+        provider = RunscSandboxProvider(RunscConfig.from_env())
     except Exception:
         await connection.close()
         raise
@@ -433,12 +419,9 @@ async def run_worker() -> None:
     slots = asyncio.Semaphore(MAX_CONCURRENT)
     running: set[asyncio.Task] = set()
     logger.info(
-        "Consuming %s (backend=%s, max_concurrent=%d, pool_size=%d, pool_workers=%d)",
+        "Consuming %s (backend=runsc, max_concurrent=%d)",
         TASK_SUBJECT,
-        SANDBOX_BACKEND,
         MAX_CONCURRENT,
-        POOL_SIZE,
-        POOL_WORKERS,
     )
 
     async def process(message) -> None:
@@ -463,11 +446,8 @@ async def run_worker() -> None:
     stop_heartbeat = asyncio.Event()
     heartbeat_task = asyncio.create_task(heartbeat_loop(stop_heartbeat))
 
-    # Without an explicit handler, SIGTERM (sent by Kubernetes on pod
-    # termination/rollout) kills the process immediately via the OS default
-    # action, skipping the `finally` block below -- which otherwise orphans
-    # this worker's warm-pool sandbox pods until the janitor's 30-minute
-    # max-age sweep. Translate it into a cooperative shutdown instead.
+    # Translate termination signals into cooperative shutdown so the finally
+    # block can drain in-flight tasks and release sandbox resources.
     shutdown = asyncio.Event()
     loop = asyncio.get_running_loop()
     for sig in (signal.SIGTERM, signal.SIGINT):

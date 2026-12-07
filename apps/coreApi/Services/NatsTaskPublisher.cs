@@ -11,6 +11,8 @@ public class NatsTaskPublisher
     private readonly INatsJSContext? _jetStream;
     private readonly SemaphoreSlim _sandboxInitLock = new(1, 1);
     private bool _sandboxStreamsInitialized;
+    private readonly SemaphoreSlim _routingInitLock = new(1, 1);
+    private bool _routingStreamInitialized;
     private readonly SemaphoreSlim _llmInitLock = new(1, 1);
     private bool _llmStreamInitialized;
 
@@ -92,6 +94,47 @@ public class NatsTaskPublisher
             cancellationToken: cancellationToken);
     }
 
+    private async ValueTask EnsureRoutingStreamAsync(CancellationToken cancellationToken)
+    {
+        if (_routingStreamInitialized || _jetStream is null) return;
+        await _routingInitLock.WaitAsync(cancellationToken);
+        try
+        {
+            if (_routingStreamInitialized) return;
+            await _jetStream.CreateOrUpdateStreamAsync(
+                new StreamConfig(Messaging.RoutingTasksStream, [Messaging.RoutingTaskSubject])
+                {
+                    Retention = StreamConfigRetention.Workqueue,
+                    DuplicateWindow = TimeSpan.FromMinutes(10)
+                }, cancellationToken);
+            _routingStreamInitialized = true;
+        }
+        finally
+        {
+            _routingInitLock.Release();
+        }
+    }
+
+    public virtual async Task PublishRoutingTaskAsync(
+        RoutingTask task,
+        CancellationToken cancellationToken,
+        int attempt = 0)
+    {
+        if (_jetStream is null) return;
+        await EnsureRoutingStreamAsync(cancellationToken);
+
+        var headers = new NatsHeaders
+        {
+            { "Nats-Msg-Id", Messaging.RoutingMessageId(task.SubmissionId, attempt) },
+            { Messaging.TraceParentHeader, task.TraceParent ?? Messaging.CurrentOrNewTraceParent() }
+        };
+        await _jetStream.PublishAsync(
+            Messaging.RoutingTaskSubject,
+            task,
+            headers: headers,
+            cancellationToken: cancellationToken);
+    }
+
     public virtual async Task PublishLlmTaskAsync(LlmTask task, CancellationToken cancellationToken)
     {
         if (_jetStream is null) return;
@@ -102,7 +145,7 @@ public class NatsTaskPublisher
             : Messaging.LlmAzureTaskSubject;
         var headers = new NatsHeaders
         {
-            { "Nats-Msg-Id", Messaging.LlmMessageId(task.SubmissionId) },
+            { "Nats-Msg-Id", Messaging.LlmMessageId(task.SubmissionId, task.Backend) },
             { Messaging.TraceParentHeader, task.TraceParent ?? Messaging.CurrentOrNewTraceParent() }
         };
         await _jetStream.PublishAsync(subject, task, headers: headers, cancellationToken: cancellationToken);

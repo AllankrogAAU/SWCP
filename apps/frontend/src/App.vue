@@ -40,7 +40,12 @@ const busyAction = ref<'hint' | 'run' | 'submit' | null>(null)
 const error = ref('')
 const terminalOutput = ref('')
 const status = ref<SubmissionStatus | ''>('')
-const backend = ref<LlmBackend>('azure')
+const backend = ref<LlmBackend>('routing')
+const backendOptions: Array<{ title: string; value: LlmBackend }> = [
+  { title: 'Routing', value: 'routing' },
+  { title: 'Azure', value: 'azure' },
+  { title: 'Local LLM', value: 'local' },
+]
 const username = ref('')
 const password = ref('')
 const authMode = ref<'login' | 'register'>('login')
@@ -460,17 +465,26 @@ onBeforeUnmount(() => {
                 </v-card-text>
               </v-card>
 
-              <v-select
-                v-model="backend"
-                :items="[
-                  { title: 'Azure AI Foundry', value: 'azure' },
-                  { title: 'Local vLLM', value: 'local' },
-                ]"
-                label="Feedback model"
-                item-title="title"
-                item-value="value"
-                class="backend-select"
-              />
+              <div class="d-flex align-center ga-4 mb-2 flex-wrap">
+                <v-select
+                  v-model="backend"
+                  :items="backendOptions"
+                  item-title="title"
+                  item-value="value"
+                  label="Feedback model"
+                  density="compact"
+                  hide-details
+                  style="max-width: 220px"
+                  :disabled="busyAction !== null"
+                />
+                <span class="text-caption text-medium-emphasis">
+                  {{
+                    backend === 'routing'
+                      ? 'The feedback model is selected automatically by the DeBERTa router.'
+                      : `Overriding router: sending requests directly to ${backend === 'azure' ? 'Azure' : 'Local LLM'}.`
+                  }}
+                </span>
+              </div>
 
               <v-row class="mt-2">
                 <v-col cols="12" md="7">
@@ -516,9 +530,5 @@ onBeforeUnmount(() => {
 .auth-panel {
   max-width: 520px;
   margin: 10vh auto;
-}
-
-.backend-select {
-  max-width: 320px;
 }
 </style>

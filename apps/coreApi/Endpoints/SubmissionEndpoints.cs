@@ -55,9 +55,9 @@ public static class SubmissionEndpoints
         }
 
         var backend = request.LlmBackend.Trim().ToLowerInvariant();
-        if (backend is not ("azure" or "local"))
+        if (backend is not ("routing" or "azure" or "local"))
         {
-            return Results.BadRequest(new { error = "LlmBackend must be 'azure' or 'local'." });
+            return Results.BadRequest(new { error = "LlmBackend must be 'routing', 'azure', or 'local'." });
         }
 
         var action = request.Action.Trim().ToLowerInvariant();

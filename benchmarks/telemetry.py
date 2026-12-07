@@ -5,6 +5,7 @@ from __future__ import annotations
 import email.utils
 import json
 import logging
+import math
 import os
 import re
 import subprocess
@@ -25,6 +26,8 @@ class StageTimings:
     http_enqueue_ms: float = 0.0
     sandbox_queue_wait_ms: float = 0.0
     sandbox_exec_ms: float = 0.0
+    routing_queue_wait_ms: float = 0.0
+    routing_exec_ms: float = 0.0
     llm_queue_wait_ms: float = 0.0
     llm_exec_ms: float = 0.0
     pipeline_total_ms: float = 0.0
@@ -193,6 +196,16 @@ class TelemetryCollector:
                 timings.sandbox_exec_ms = float(val)
             if stream_node and not timings.sandbox_node:
                 timings.sandbox_node = stream_node
+
+        elif evt == "pipeline.stage.started" and stage == "routing":
+            val = state.get("queue_wait_ms")
+            if val is not None:
+                timings.routing_queue_wait_ms = float(val)
+
+        elif evt == "pipeline.stage.completed" and stage == "routing":
+            val = state.get("duration_ms")
+            if val is not None:
+                timings.routing_exec_ms = float(val)
 
         elif evt == "pipeline.stage.started" and stage == "llm":
             val = state.get("queue_wait_ms")
@@ -384,16 +397,30 @@ class TelemetryCollector:
         prom_end = end_epoch + self.clock_offset_s
 
         # 1. Query peak KV cache % per vLLM role (primary vs overflow)
-        kv_data = self._query_prom_range(
+        # vLLM V1 exposes vllm:kv_cache_usage_perc; V0 exposes vllm:gpu_cache_usage_perc.
+        kv_data: list[dict[str, Any]] = []
+        for kv_query in (
             'vllm:kv_cache_usage_perc{namespace="swcp"}',
-            prom_start, prom_end, step_s
-        )
+            'vllm:gpu_cache_usage_perc{namespace="swcp"}',
+            'vllm:kv_cache_usage_perc',
+            'vllm:gpu_cache_usage_perc',
+        ):
+            kv_data = self._query_prom_range(kv_query, prom_start, prom_end, step_s)
+            if kv_data:
+                break
         if kv_data:
             primary_vals: list[float] = []
             overflow_vals: list[float] = []
             for series in kv_data:
                 role = self._vllm_role(series.get("metric", {}))
-                vals = [float(v[1]) * (100.0 if float(v[1]) <= 1.0 else 1.0) for v in series.get("values", [])]
+                vals: list[float] = []
+                for v in series.get("values", []):
+                    try:
+                        num = float(v[1])
+                    except (TypeError, ValueError):
+                        continue
+                    if math.isfinite(num):
+                        vals.append(num * (100.0 if num <= 1.0 else 1.0))
                 if role == "overflow":
                     overflow_vals.extend(vals)
                 else:
@@ -415,8 +442,14 @@ class TelemetryCollector:
             for series in tok_data:
                 role = self._vllm_role(series.get("metric", {}))
                 for ts, raw_val in series.get("values", []):
-                    t_key = float(ts)
-                    val = max(0.0, float(raw_val))
+                    try:
+                        t_key = float(ts)
+                        num = float(raw_val)
+                    except (TypeError, ValueError):
+                        continue
+                    if not math.isfinite(num):
+                        continue
+                    val = max(0.0, num)
                     total_by_ts[t_key] = total_by_ts.get(t_key, 0.0) + val
                     by_role[role][t_key] = by_role[role].get(t_key, 0.0) + val
             active_total = [v for v in total_by_ts.values() if v > 0.1]
@@ -440,7 +473,10 @@ class TelemetryCollector:
         if req_data:
             for series in req_data:
                 role = self._vllm_role(series.get("metric", {}))
-                vals = [float(v[1]) for v in series.get("values", [])]
+                vals = [
+                    float(v[1]) for v in series.get("values", [])
+                    if math.isfinite(float(v[1]))
+                ]
                 if len(vals) >= 2:
                     delta = max(0, int(round(vals[-1] - vals[0])))
                     if role == "overflow":

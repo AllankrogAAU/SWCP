@@ -28,8 +28,6 @@ jobs:
               run: ruff check .
             - name: Mypy check
               run: mypy sandbox evaluation worker.py contracts.py --ignore-missing-imports
-            - name: Build sandbox runtime image
-              run: docker build -f Dockerfile -t c-sandbox-runtime:latest .
             - name: Build sandbox worker image
               run: docker build -f Dockerfile.worker -t c-sandbox-worker:latest .
             - name: Unit tests with coverage

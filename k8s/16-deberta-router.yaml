@@ -1,0 +1,99 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: deberta-router
+  namespace: swcp
+  labels:
+    app.kubernetes.io/name: deberta-router
+    app.kubernetes.io/part-of: swcp
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: deberta-router
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: deberta-router
+        app.kubernetes.io/part-of: swcp
+    spec:
+      runtimeClassName: nvidia
+      affinity:
+        nodeAffinity:
+          preferredDuringSchedulingIgnoredDuringExecution:
+            - weight: 100
+              preference:
+                matchExpressions:
+                  - key: node-role.kubernetes.io/control-plane
+                    operator: Exists
+      imagePullSecrets:
+        - name: ghcr-pull-secret
+      containers:
+        - name: deberta-router
+          image: ghcr.io/allankrogaau/deberta-router:latest
+          imagePullPolicy: IfNotPresent
+          env:
+            - name: NATS_URL
+              value: nats://nats.swcp.svc.cluster.local:4222
+            - name: DEBERTA_MODEL_PATH
+              value: /models/assignment_title+staticAnalysis+compilation_exitCode
+            - name: DEBERTA_BATCH_SIZE
+              value: "4"
+            - name: DEBERTA_BATCH_TIMEOUT_S
+              value: "0.005"
+            - name: HF_HOME
+              value: /tmp/huggingface
+          resources:
+            requests:
+              nvidia.com/gpu: "1"
+              cpu: 400m
+              memory: 1792Mi
+            limits:
+              nvidia.com/gpu: "1"
+              cpu: "2"
+              memory: 3Gi
+          securityContext:
+            runAsNonRoot: true
+            runAsUser: 10001
+            runAsGroup: 10001
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          startupProbe:
+            exec:
+              command: ["sh", "-c", "test -f /tmp/healthy"]
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 60
+          readinessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "test $(( $(date +%s) - $(stat -c %Y /tmp/healthy 2>/dev/null || echo 0) )) -lt 15"
+            periodSeconds: 5
+            timeoutSeconds: 3
+            failureThreshold: 3
+          livenessProbe:
+            exec:
+              command:
+                - sh
+                - -c
+                - "test $(( $(date +%s) - $(stat -c %Y /tmp/healthy 2>/dev/null || echo 0) )) -lt 45"
+            periodSeconds: 10
+            timeoutSeconds: 3
+            failureThreshold: 6
+          volumeMounts:
+            - name: model
+              mountPath: /models/assignment_title+staticAnalysis+compilation_exitCode
+              readOnly: true
+            - name: tmp
+              mountPath: /tmp
+      volumes:
+        - name: model
+          hostPath:
+            path: /home/test/SWCP/apps/debertaRouter/models/assignment_title+staticAnalysis+compilation_exitCode
+            type: Directory
+        - name: tmp
+          emptyDir: {}

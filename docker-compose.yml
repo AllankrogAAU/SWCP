@@ -40,6 +40,27 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  deberta-router:
+    build:
+      context: ./apps/debertaRouter
+      dockerfile: Dockerfile
+    environment:
+      NATS_URL: nats://nats:4222
+      DEBERTA_MODEL_PATH: ${DEBERTA_MODEL_PATH:-/models/assignment_title+staticAnalysis+compilation_exitCode}
+      DEBERTA_ROUTER_MODE: ${DEBERTA_ROUTER_MODE:-model}
+    volumes:
+      - ./apps/debertaRouter/models/assignment_title+staticAnalysis+compilation_exitCode:/models/assignment_title+staticAnalysis+compilation_exitCode:ro
+    depends_on:
+      nats:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "test -f /tmp/healthy"]
+      interval: 10s
+      timeout: 5s
+      retries: 12
+      start_period: 60s
+    restart: unless-stopped
+
   core-api:
     build:
       context: .
@@ -92,13 +113,6 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
-  sandbox-runtime-image:
-    image: c-sandbox-runtime:latest
-    build:
-      context: ./apps/cSandbox
-      dockerfile: Dockerfile
-    entrypoint: ["/bin/sh", "-c", "true"]
-
   c-sandbox-worker:
     build:
       context: ./apps/cSandbox
@@ -106,7 +120,6 @@ services:
     privileged: true
     environment:
       NATS_URL: nats://nats:4222
-      SANDBOX_BACKEND: runsc
       SANDBOX_ROOTFS_PATH: /opt/sandbox-rootfs
     tmpfs:
       - /tmp:rw,exec,size=512m
@@ -166,7 +179,7 @@ services:
     profiles: [sandbox]
     build:
       context: ./apps/cSandbox
-      dockerfile: Dockerfile
+      dockerfile: Dockerfile.worker
     image: swcp/c-sandbox:latest
     entrypoint: ["/bin/sleep"]
     command: ["infinity"]
@@ -206,6 +219,7 @@ services:
       - '--structured-outputs-config={"backend":"xgrammar","disable_any_whitespace":true}'
       - "--host=0.0.0.0"
       - "--port=8080"
+      - "--max-logprobs=5"
     healthcheck:
       test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health')"]
       interval: 15s

@@ -17,11 +17,18 @@ namespace SWCP.Tests.Component;
 public class FakeNatsTaskPublisher : NatsTaskPublisher
 {
     public List<SandboxTask> PublishedSandboxTasks { get; } = [];
+    public List<RoutingTask> PublishedRoutingTasks { get; } = [];
     public List<LlmTask> PublishedLlmTasks { get; } = [];
 
     public override Task PublishSandboxTaskAsync(SandboxTask task, CancellationToken cancellationToken, int attempt = 0)
     {
         PublishedSandboxTasks.Add(task);
+        return Task.CompletedTask;
+    }
+
+    public override Task PublishRoutingTaskAsync(RoutingTask task, CancellationToken cancellationToken, int attempt = 0)
+    {
+        PublishedRoutingTasks.Add(task);
         return Task.CompletedTask;
     }
 
@@ -79,6 +86,7 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
             var hostedServices = services
                 .Where(s => s.ServiceType == typeof(IHostedService) &&
                             (s.ImplementationType == typeof(SandboxResultConsumer) ||
+                             s.ImplementationType == typeof(RoutingResultConsumer) ||
                              s.ImplementationType == typeof(LlmResultConsumer) ||
                              s.ImplementationType == typeof(SubmissionProgressConsumer) ||
                              s.ImplementationType == typeof(SubmissionReconciler)))

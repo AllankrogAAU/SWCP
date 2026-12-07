@@ -75,6 +75,7 @@ builder.Services.AddSingleton<INatsJSContext>(services =>
 builder.Services.AddSingleton<NatsTaskPublisher>();
 builder.Services.AddSingleton<SubmissionEvents>();
 builder.Services.AddHostedService<SandboxResultConsumer>();
+builder.Services.AddHostedService<RoutingResultConsumer>();
 builder.Services.AddHostedService<LlmResultConsumer>();
 builder.Services.AddHostedService<SubmissionProgressConsumer>();
 builder.Services.AddHostedService<SubmissionReconciler>();
