@@ -380,8 +380,9 @@ def check_queue_metric(prom: str, explicit: str | None) -> Check:
         return Check("queue-metric", bool(series), f"{explicit} -> {len(series)} series")
 
     names = prom_metric_names(prom)
-    candidates = [n for n in names if re.search(r"(nats|jetstream|keda_scaler|queue|pending)", n, re.IGNORECASE)
-                  and not n.startswith("vllm")]
+    # Only metrics that describe the SWCP message queues (NATS JetStream, or KEDA's view of them).
+    # Generic "queue" metrics such as apiserver_*_inqueue_* belong to Kubernetes itself.
+    candidates = [n for n in names if re.match(r"(gnatsd_|nats_|jetstream_|keda_scaler_)", n, re.IGNORECASE)]
     for name in candidates:
         try:
             if prom_query(prom, name):
