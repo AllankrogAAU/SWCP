@@ -15,6 +15,18 @@ services:
       timeout: 3s
       retries: 12
 
+  sandbox-streams:
+    image: natsio/nats-box:0.14.5
+    depends_on:
+      nats:
+        condition: service_healthy
+    entrypoint: ["sh", "-ec"]
+    command: |
+      nats --server nats://nats:4222 stream info SANDBOX_TASKS >/dev/null 2>&1 || \
+        nats --server nats://nats:4222 stream add SANDBOX_TASKS --subjects sandbox.tasks --retention work --storage file --replicas 1 --discard old --dupe-window 10m --max-msgs=-1 --max-bytes=-1 --max-age=0s --max-msg-size=-1 --max-msgs-per-subject=-1 --defaults
+      nats --server nats://nats:4222 stream info SANDBOX_TASKS_DLQ >/dev/null 2>&1 || \
+        nats --server nats://nats:4222 stream add SANDBOX_TASKS_DLQ --subjects sandbox.tasks.dlq --retention limits --storage file --replicas 1 --discard old --dupe-window 2m --max-msgs=-1 --max-bytes=-1 --max-age=168h --max-msg-size=-1 --max-msgs-per-subject=-1 --defaults
+
   api:
     build:
       context: .
@@ -84,6 +96,8 @@ services:
         condition: service_healthy
       db:
         condition: service_healthy
+      sandbox-streams:
+        condition: service_completed_successfully
     healthcheck:
       test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
       interval: 5s
@@ -126,6 +140,8 @@ services:
     depends_on:
       nats:
         condition: service_healthy
+      sandbox-streams:
+        condition: service_completed_successfully
     restart: unless-stopped
 
   db:
@@ -173,6 +189,12 @@ services:
     depends_on:
       api:
         condition: service_started
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q --spider http://127.0.0.1/ || exit 1"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+      start_period: 5s
     restart: unless-stopped
 
   c-sandbox:
