@@ -51,7 +51,8 @@ def norm(path: str) -> str:
 
 
 def is_excluded(path: str) -> bool:
-    p = norm(path)
+    # Match only the part inside apps/, so the checkout location (e.g. /home/test/...) is ignored.
+    p = "/" + short(path)
     return any(rx.search(p) for rx in EXCLUDED_PATTERNS)
 
 
