@@ -17,12 +17,19 @@ namespace SWCP.Tests.Component;
 public class FakeNatsTaskPublisher : NatsTaskPublisher
 {
     private readonly Lock _sync = new();
+    public Exception? NextSandboxPublishException { get; set; }
     public List<SandboxTask> PublishedSandboxTasks { get; } = [];
     public List<RoutingTask> PublishedRoutingTasks { get; } = [];
     public List<LlmTask> PublishedLlmTasks { get; } = [];
 
     public override Task PublishSandboxTaskAsync(SandboxTask task, CancellationToken cancellationToken, int attempt = 0)
     {
+        if (NextSandboxPublishException is { } exception)
+        {
+            NextSandboxPublishException = null;
+            throw exception;
+        }
+
         lock (_sync)
         {
             PublishedSandboxTasks.Add(task);
@@ -79,23 +86,32 @@ public sealed class FakeSubmissionEvents : SubmissionEvents
 public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
 {
     private readonly string _tempKeyDir;
+    private readonly string? _postgresConnectionString;
     public FakeNatsTaskPublisher TaskPublisher { get; } = new();
     public FakeSubmissionEvents SubmissionEvents { get; } = new();
     public string DatabaseName { get; } = $"TestDb_{Guid.NewGuid():N}";
 
-    public CoreApiTestFixture()
+    public CoreApiTestFixture() : this(null)
     {
+    }
+
+    private CoreApiTestFixture(string? postgresConnectionString)
+    {
+        _postgresConnectionString = postgresConnectionString;
         _tempKeyDir = Path.Combine(Path.GetTempPath(), $"swcp-coreapi-test-{Guid.NewGuid():N}");
         Directory.CreateDirectory(_tempKeyDir);
         Directory.CreateDirectory(Path.Combine(_tempKeyDir, "public"));
     }
+
+    public static CoreApiTestFixture CreatePostgres(string connectionString) =>
+        new(connectionString);
 
     protected override void ConfigureWebHost(IWebHostBuilder builder)
     {
         builder.UseEnvironment("Testing");
         builder.ConfigureAppConfiguration((_, config) =>
         {
-            config.AddInMemoryCollection(new Dictionary<string, string?>
+            var settings = new Dictionary<string, string?>
             {
                 ["Jwt:KeyDirectory"] = _tempKeyDir,
                 ["Jwt:PublicKeyDirectory"] = Path.Combine(_tempKeyDir, "public"),
@@ -103,16 +119,25 @@ public sealed class CoreApiTestFixture : WebApplicationFactory<coreApi.Program>
                 ["Jwt:Audience"] = "SWCP.Client",
                 ["SeedDevelopmentUsers"] = "false",
                 ["SeedSampleAssignments"] = "false"
-            });
+            };
+            config.AddInMemoryCollection(settings);
         });
 
         builder.ConfigureServices(services =>
         {
-            services.AddDbContext<CoreDbContext>(options =>
+            if (_postgresConnectionString is not null)
             {
-                options.UseInMemoryDatabase(DatabaseName);
-                options.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning));
-            });
+                services.AddDbContext<CoreDbContext>(options =>
+                    options.UseNpgsql(_postgresConnectionString));
+            }
+            else
+            {
+                services.AddDbContext<CoreDbContext>(options =>
+                {
+                    options.UseInMemoryDatabase(DatabaseName);
+                    options.ConfigureWarnings(w => w.Ignore(Microsoft.EntityFrameworkCore.Diagnostics.InMemoryEventId.TransactionIgnoredWarning));
+                });
+            }
 
             services.RemoveAll<NatsTaskPublisher>();
             services.AddSingleton<NatsTaskPublisher>(TaskPublisher);

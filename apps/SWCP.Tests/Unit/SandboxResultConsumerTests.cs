@@ -187,10 +187,9 @@ public sealed class SandboxResultConsumerTests
             fixture.TaskPublisher,
             fixture.Services.GetRequiredService<SubmissionEvents>());
 
-        await consumer.ProcessResultAsync(
-            CreateSandboxResult(submissionId, compiled: false, "compile_error"),
-            null,
-            CancellationToken.None);
+        var result = CreateSandboxResult(submissionId, compiled: false, "compile_error");
+        await consumer.ProcessResultAsync(result, null, CancellationToken.None);
+        await consumer.ProcessResultAsync(result, null, CancellationToken.None);
 
         Assert.Empty(fixture.TaskPublisher.PublishedRoutingTasks);
         var published = Assert.Single(fixture.TaskPublisher.PublishedLlmTasks);

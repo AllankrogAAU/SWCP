@@ -6,7 +6,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from contracts import SandboxTask, SandboxTestCase
+from contracts import SandboxResult, SandboxTask, SandboxTestCase
 from evaluation.evaluator import evaluate
 from evaluation.result import EvaluationResult, PhaseResult, SandboxReport, Status
 from sandbox.interface import (
@@ -131,6 +131,24 @@ def test_compile_timeout() -> None:
 def test_run_timeout_has_no_exit_code() -> None:
     result = evaluate("x", FakeProvider(SandboxReport(phase(), phase(), phase(124))))
     assert result.status is Status.RUN_TIMEOUT and result.exit_code is None
+
+
+def test_abnormal_runtime_exit_is_preserved() -> None:
+    result = evaluate("x", FakeProvider(SandboxReport(phase(), phase(), phase(137))))
+    assert result.status is Status.SUCCESS
+    assert result.exit_code == 137
+    assert result.test_runs == ()
+
+
+def test_wrong_output_is_reported_per_test_case() -> None:
+    cases = [SandboxTestCase(stdin="ignored", expectedStdout="expected\n", timeoutMilliseconds=2000, memoryLimitMegabytes=64)]
+    report = SandboxReport(phase(), phase(), None, (phase(rc=0, out="actual\n"),))
+
+    result = evaluate("x", FakeProvider(report), test_cases=cases)
+
+    assert result.status is Status.SUCCESS
+    assert result.test_runs == report.test_runs
+    assert result.test_runs[0].stdout != cases[0].expectedStdout
 
 
 def test_test_case_timeout_is_reported() -> None:
@@ -438,6 +456,92 @@ def test_worker_dead_letters_permanent_failure_without_retry(monkeypatch) -> Non
     ]
 
 
+def test_worker_retries_transient_failures_then_dead_letters(monkeypatch, caplog) -> None:
+    task = SandboxTask(
+        submissionId="00000000-0000-0000-0000-000000000003",
+        assignmentId="00000000-0000-0000-0000-000000000004",
+        source="int main(void) { return 0; }",
+        compilerFlags=[],
+        testCases=[],
+    )
+
+    class FakeMessage:
+        data = task.model_dump_json().encode("utf-8")
+        headers = {}
+
+        def __init__(self) -> None:
+            self.metadata = SimpleNamespace(num_delivered=1)
+            self.ack_count = 0
+            self.nak_count = 0
+
+        async def ack(self) -> None:
+            self.ack_count += 1
+
+        async def nak(self) -> None:
+            self.nak_count += 1
+
+    class FakeConnection:
+        async def publish(self, *_args, **_kwargs) -> None:
+            pass
+
+    class FakeJetStream:
+        def __init__(self) -> None:
+            self.published = []
+
+        async def publish(self, subject, data, **kwargs) -> None:
+            self.published.append((subject, data, kwargs))
+
+    delays = []
+
+    async def record_delay(delay: float) -> None:
+        delays.append(delay)
+
+    def fail_evaluation(*_args):
+        raise RuntimeError("temporary sandbox failure")
+
+    monkeypatch.setattr("worker.evaluate_task", fail_evaluation)
+    monkeypatch.setattr("worker.asyncio.sleep", record_delay)
+    monkeypatch.setattr("worker.random.random", lambda: 0.0)
+    message = FakeMessage()
+    jetstream = FakeJetStream()
+
+    async def run() -> None:
+        with ThreadPoolExecutor(max_workers=1) as executor:
+            for attempt in (1, 2, 3):
+                message.metadata.num_delivered = attempt
+                await handle_message(
+                    message, FakeConnection(), jetstream, object(), executor
+                )
+
+    asyncio.run(run())
+
+    assert delays == [2.0, 4.0]
+    assert message.nak_count == 2
+    assert message.ack_count == 1
+    assert [subject for subject, _, _ in jetstream.published] == [
+        "sandbox.tasks.dlq",
+        "sandbox.results",
+    ]
+
+    dead_letter, result_message = jetstream.published
+    assert dead_letter[1] == message.data
+    assert dead_letter[2]["headers"]["Nats-Msg-Id"] == (
+        f"{task.submissionId}-sandbox-dlq"
+    )
+    result = SandboxResult.model_validate_json(result_message[1])
+    assert result.errorClassification == "worker-error:sandbox worker retries exhausted"
+    assert result_message[2]["headers"]["Nats-Msg-Id"] == (
+        f"{task.submissionId}-sandbox-result"
+    )
+    exhausted_log = next(
+        record
+        for record in caplog.records
+        if getattr(record, "event_name", None) == "pipeline.stage.failed"
+    )
+    assert exhausted_log.submission_id == str(task.submissionId)
+    assert exhausted_log.attempt == 3
+
+
 def test_lint_timeout_is_reported_as_text() -> None:
     report = SandboxReport(phase(), phase(124), phase())
     assert evaluate("x", FakeProvider(report)).lint_output == "lint timed out"
@@ -454,6 +558,12 @@ def test_runsc_oci_spec_is_hardened_and_readonly() -> None:
     assert spec["process"]["user"] == {"uid": 10001, "gid": 10001}
     assert spec["process"]["noNewPrivileges"] is True
     assert spec["process"]["capabilities"]["effective"] == []
+    limits = {limit["type"]: limit for limit in spec["process"]["rlimits"]}
+    assert limits["RLIMIT_AS"]["hard"] == 512 * 1024 * 1024
+    assert limits["RLIMIT_FSIZE"]["hard"] == cfg.fsize_limit_bytes
+    assert limits["RLIMIT_NPROC"]["hard"] == cfg.nproc_limit
+    assert limits["RLIMIT_NOFILE"]["hard"] == cfg.nofile_limit
+    assert limits["RLIMIT_CORE"]["hard"] == 0
     tmp_mount = next(m for m in spec["mounts"] if m["destination"] == "/tmp")
     assert tmp_mount["source"] == "/tmp/sbx-1/work"
     assert "rw" in tmp_mount["options"] and "nosuid" in tmp_mount["options"]

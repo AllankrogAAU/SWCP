@@ -3,8 +3,10 @@ from pathlib import Path
 
 import pytest
 
+from contracts import SandboxTestCase
 from evaluation.evaluator import evaluate
 from evaluation.result import EvaluationResult, Status
+from sandbox.interface import Limits
 from sandbox.runsc_oci import RunscConfig, RunscSandboxProvider
 
 pytestmark = pytest.mark.skipif(
@@ -74,3 +76,48 @@ def test_can_write_to_tmp(provider) -> None:
 
 def test_network_is_blocked(provider) -> None:
     assert "connect_rc=-1" in (run(provider, "network_probe.c").stdout or "")
+
+
+def test_wrong_output_is_preserved_for_test_comparison(provider) -> None:
+    result = evaluate(
+        (FIXTURES / "testprogram.c").read_text(),
+        provider,
+        test_cases=(
+            SandboxTestCase(
+                stdin="",
+                expectedStdout="not-the-program-output\n",
+                timeoutMilliseconds=2000,
+                memoryLimitMegabytes=64,
+            ),
+        ),
+    )
+    assert result.status is Status.SUCCESS
+    assert len(result.test_runs) == 1
+    assert result.test_runs[0].stdout != "not-the-program-output\n"
+
+
+def test_cleanup_after_success_and_failure(provider) -> None:
+    cases = (
+        ("testprogram.c", Status.SUCCESS),
+        ("broken_syntax.c", Status.COMPILE_ERROR),
+    )
+
+    for name, expected_status in cases:
+        sandbox = provider.acquire()
+        try:
+            report = sandbox.run(
+                (FIXTURES / name).read_text(),
+                Limits(),
+            )
+        finally:
+            sandbox.destroy()
+
+        assert report.compile is not None
+        result_status = (
+            Status.COMPILE_ERROR
+            if report.compile.rc != 0
+            else Status.SUCCESS
+        )
+        assert result_status is expected_status
+        assert sandbox._bundle_dir is not None
+        assert not sandbox._bundle_dir.exists()
