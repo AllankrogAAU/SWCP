@@ -40,6 +40,8 @@ jobs:
       c-sandbox: ${{ steps.filter.outputs.c-sandbox }}
       cloudllm: ${{ steps.filter.outputs.cloudllm }}
       deberta-router: ${{ steps.filter.outputs.deberta-router }}
+      core-api: ${{ steps.filter.outputs.core-api }}
+      contracts: ${{ steps.filter.outputs.contracts }}
       frontend: ${{ steps.filter.outputs.frontend }}
       postgres: ${{ steps.filter.outputs.postgres }}
       images: ${{ steps.images.outputs.matrix }}
@@ -52,6 +54,8 @@ jobs:
           filters: |
             frontend: 'apps/frontend/**'  
             api: 'apps/apiGateway/**'
+            core-api: 'apps/coreApi/**'
+            contracts: 'apps/SWCP.Contracts/**'
             cloudllm: 'apps/llmWorker/**'
             deberta-router: 'apps/debertaRouter/**'
             c-sandbox: 'apps/cSandbox/**'
@@ -62,6 +66,7 @@ jobs:
               - 'docker-compose.yml'
               - 'docker-compose.staging.yml'
               - 'apps/debertaRouter/**'
+              - 'docker-compose.e2e.yml'
               - '.github/workflows/ci.yml'
       - name: Build image matrix from changed services
         id: images
@@ -171,7 +176,7 @@ jobs:
   integration:
     name: Compose integration smoke test
     needs: changes
-    if: needs.changes.outputs.docker == 'true' || needs.changes.outputs.api == 'true' || needs.changes.outputs.cloudllm == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.c-sandbox == 'true' || needs.changes.outputs.postgres == 'true'
+    if: needs.changes.outputs.docker == 'true' || needs.changes.outputs.api == 'true' || needs.changes.outputs.core-api == 'true' || needs.changes.outputs.contracts == 'true' || needs.changes.outputs.cloudllm == 'true' || needs.changes.outputs.frontend == 'true' || needs.changes.outputs.c-sandbox == 'true' || needs.changes.outputs.postgres == 'true'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
@@ -188,20 +193,37 @@ jobs:
           LLM_MODEL_NAME=ci-model
           DEBERTA_ROUTER_MODE=stub
           EOF
-      - name: Start deterministic Compose stack
-        run: docker compose --profile frontend --profile sandbox up --build -d
+      - name: Start isolated Compose stack
+        run: docker compose -p swcp-e2e -f docker-compose.yml -f docker-compose.e2e.yml --profile frontend up --build -d api llm-worker c-sandbox-worker frontend
       - name: Wait for API and frontend
-        run: docker compose --profile frontend --profile sandbox up -d --wait api frontend
+        run: docker compose -p swcp-e2e -f docker-compose.yml -f docker-compose.e2e.yml --profile frontend up -d --wait api frontend
       - name: Check API and frontend
         run: |
           curl --fail --retry 12 --retry-delay 5 http://127.0.0.1:5170/health
           curl --fail --retry 12 --retry-delay 5 http://127.0.0.1:5174/
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: apps/frontend/package-lock.json
+      - name: Install frontend test dependencies
+        working-directory: apps/frontend
+        run: npm ci
+      - name: Install Chromium for Playwright
+        working-directory: apps/frontend
+        run: npx playwright install --with-deps chromium
+      - name: Run full submission-pipeline browser test
+        working-directory: apps/frontend
+        env:
+          CI: "1"
+          STAGING_URL: http://127.0.0.1:5174
+        run: npm run test:e2e:pipeline
       - name: Show service logs on failure
         if: failure()
-        run: docker compose logs --no-color
+        run: docker compose -p swcp-e2e -f docker-compose.yml -f docker-compose.e2e.yml logs --no-color
       - name: Stop Compose stack
         if: always()
-        run: docker compose --profile frontend --profile sandbox down -v
+        run: docker compose -p swcp-e2e -f docker-compose.yml -f docker-compose.e2e.yml --profile frontend down -v
 
 
   ci-gate:

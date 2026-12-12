@@ -1,0 +1,5 @@
+services:
+  llm-worker:
+    environment:
+      LocalLlm__MockEnabled: "true"
+      LocalLlm__MockLatencyMs: "0"

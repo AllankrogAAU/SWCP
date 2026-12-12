@@ -5,8 +5,8 @@ services:
     image: nats:2.12-alpine@sha256:b270f5e2428354c0335612694d7dd2fb588148e567a5757fdff325ef9c9332e6
     command: ["--jetstream", "--store_dir=/data", "--http_port=8222"]
     ports:
-      - "127.0.0.1:4222:4222"
-      - "127.0.0.1:8222:8222"
+      - "127.0.0.1:${NATS_PORT:-4222}:4222"
+      - "127.0.0.1:${NATS_MONITOR_PORT:-8222}:8222"
     volumes:
       - nats-data:/data
     healthcheck:
@@ -21,11 +21,12 @@ services:
       nats:
         condition: service_healthy
     entrypoint: ["sh", "-ec"]
-    command: |
-      nats --server nats://nats:4222 stream info SANDBOX_TASKS >/dev/null 2>&1 || \
-        nats --server nats://nats:4222 stream add SANDBOX_TASKS --subjects sandbox.tasks --retention work --storage file --replicas 1 --discard old --dupe-window 10m --max-msgs=-1 --max-bytes=-1 --max-age=0s --max-msg-size=-1 --max-msgs-per-subject=-1 --defaults
-      nats --server nats://nats:4222 stream info SANDBOX_TASKS_DLQ >/dev/null 2>&1 || \
-        nats --server nats://nats:4222 stream add SANDBOX_TASKS_DLQ --subjects sandbox.tasks.dlq --retention limits --storage file --replicas 1 --discard old --dupe-window 2m --max-msgs=-1 --max-bytes=-1 --max-age=168h --max-msg-size=-1 --max-msgs-per-subject=-1 --defaults
+    command:
+      - |
+        nats --server nats://nats:4222 stream info SANDBOX_TASKS >/dev/null 2>&1 || \
+          nats --server nats://nats:4222 stream add SANDBOX_TASKS --subjects sandbox.tasks --retention work --storage file --replicas 1 --discard old --dupe-window 10m --max-msgs=-1 --max-bytes=-1 --max-age=0s --max-msg-size=-1 --max-msgs-per-subject=-1 --defaults
+        nats --server nats://nats:4222 stream info SANDBOX_TASKS_DLQ >/dev/null 2>&1 || \
+          nats --server nats://nats:4222 stream add SANDBOX_TASKS_DLQ --subjects sandbox.tasks.dlq --retention limits --storage file --replicas 1 --discard old --dupe-window 2m --max-msgs=-1 --max-bytes=-1 --max-age=168h --max-msg-size=-1 --max-msgs-per-subject=-1 --defaults
 
   api:
     build:

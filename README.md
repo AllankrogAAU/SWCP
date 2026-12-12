@@ -187,6 +187,28 @@ docker compose --profile frontend --profile local-llm build
 The local vLLM model files are bind-mounted and excluded from application image
 build contexts.
 
+## End-to-End Submission Test
+
+The browser test exercises student registration, code submission, real sandbox
+compilation and test execution, and persisted LLM feedback. The LLM worker uses
+its deterministic mock response; Docker Compose still runs the real NATS,
+database, gateway, Core API, frontend, and sandbox worker. Configure the root
+`.env` first, and choose ports that are not in use:
+
+```bash
+export API_PORT=15170 FRONTEND_PORT=15174 POSTGRES_PORT=15432
+export NATS_PORT=14222 NATS_MONITOR_PORT=18222
+docker compose -p swcp-e2e -f docker-compose.yml -f docker-compose.e2e.yml \
+  --profile frontend up --build -d api llm-worker c-sandbox-worker frontend
+cd apps/frontend
+npm ci
+npx playwright install chromium
+CI=1 STAGING_URL=http://127.0.0.1:15174 npm run test:e2e:pipeline
+cd ../..
+docker compose -p swcp-e2e -f docker-compose.yml -f docker-compose.e2e.yml \
+  --profile frontend down -v
+```
+
 
 
 .\scripts\Show-PipelineTimings.ps1
