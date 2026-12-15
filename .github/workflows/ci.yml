@@ -51,7 +51,12 @@ jobs:
         with:
           filters: |
             frontend: 'apps/frontend/**'  
-            api: 'apps/apiGateway/**'
+            api:
+              - 'apps/apiGateway/**'
+              - 'apps/coreApi/**'
+              - 'apps/llmWorker/**'
+              - 'apps/SWCP.Tests/**'
+              - 'apps/SWCP.Contracts/**'
             cloudllm: 'apps/llmWorker/**'
             deberta-router: 'apps/debertaRouter/**'
             c-sandbox: 'apps/cSandbox/**'
