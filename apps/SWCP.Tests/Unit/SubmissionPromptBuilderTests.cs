@@ -118,6 +118,26 @@ public sealed class SubmissionPromptBuilderTests
     }
 
     [Fact]
+    public void Build_WrongOutputTestFailure_UsesClassifiedErrorClassification()
+    {
+        var assignment = CreateAssignment();
+        var submission = CreateSubmission("submit");
+        var sandboxResult = new SandboxResult(
+            Guid.NewGuid(),
+            new CompilationResult(true, "", "", 0, 15),
+            [],
+            [
+                new SandboxTestResult(true, "10\n", "", 0, 10, null),
+                new SandboxTestResult(false, "6\n", "", 0, 13, null)
+            ],
+            "success");
+
+        var prompt = SubmissionPromptBuilder.Build(assignment, submission, sandboxResult);
+
+        Assert.Contains("\"errorClassification\":\"wrong_output\"", prompt.UserPrompt);
+    }
+
+    [Fact]
     public void Build_NullMemoryAndEmptyTests_DoesNotThrow()
     {
         var assignment = CreateAssignment();

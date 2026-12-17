@@ -344,6 +344,7 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
         Assert.False(compilation.GetProperty("success").GetBoolean());
         Assert.Contains("expected ';' before 'return'", compilation.GetProperty("stderr").GetString());
         AssertLintAbsent(outcome.PromptProjection);
+        Assert.Equal(SandboxErrorClassifier.ErrorTypes.CompileError, outcome.PromptProjection.GetProperty("errorClassification").GetString());
 
         var tests = outcome.PromptProjection.GetProperty("tests");
         Assert.Equal(0, tests.GetProperty("total").GetInt32());
@@ -364,6 +365,7 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
 
         Assert.True(outcome.PromptProjection.GetProperty("compilation").GetProperty("success").GetBoolean());
         AssertLintAbsent(outcome.PromptProjection);
+        Assert.Equal(SandboxErrorClassifier.ErrorTypes.NoError, outcome.PromptProjection.GetProperty("errorClassification").GetString());
 
         var tests = outcome.PromptProjection.GetProperty("tests");
         Assert.Equal(2, tests.GetProperty("total").GetInt32());
@@ -406,6 +408,7 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
         Assert.Contains("Set taskSolved to null.", outcome.LlmTask.SystemPrompt);
 
         AssertLintAbsent(outcome.PromptProjection);
+        Assert.Equal(SandboxErrorClassifier.ErrorTypes.WrongOutput, outcome.PromptProjection.GetProperty("errorClassification").GetString());
 
         var tests = outcome.PromptProjection.GetProperty("tests");
         Assert.Equal(2, tests.GetProperty("total").GetInt32());
@@ -487,7 +490,7 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
         Assert.True(outcome.LlmTask.SandboxFailed);
 
         AssertLintAbsent(outcome.PromptProjection);
-        Assert.Equal("run_timeout", outcome.PromptProjection.GetProperty("errorClassification").GetString());
+        Assert.Equal(SandboxErrorClassifier.ErrorTypes.RuntimeTimeout, outcome.PromptProjection.GetProperty("errorClassification").GetString());
 
         var failure = Assert.Single(outcome.PromptProjection.GetProperty("tests").GetProperty("failures").EnumerateArray());
         Assert.Equal(1, failure.GetProperty("index").GetInt32());
@@ -508,7 +511,7 @@ public sealed class OutcomeMatrixTests : IClassFixture<CoreApiTestFixture>
         Assert.True(outcome.LlmTask.SandboxFailed);
 
         AssertLintWarningPresent(outcome.PromptProjection);
-        Assert.Equal("run_timeout", outcome.PromptProjection.GetProperty("errorClassification").GetString());
+        Assert.Equal(SandboxErrorClassifier.ErrorTypes.RuntimeTimeout, outcome.PromptProjection.GetProperty("errorClassification").GetString());
 
         var failure = Assert.Single(outcome.PromptProjection.GetProperty("tests").GetProperty("failures").EnumerateArray());
         Assert.Equal(1, failure.GetProperty("index").GetInt32());

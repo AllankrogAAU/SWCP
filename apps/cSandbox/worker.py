@@ -210,8 +210,9 @@ def evaluate_task(task: SandboxTask, provider, ctx=None) -> SandboxResult:
                         )
                     )
 
+            default_compiler_flags = {"-Wall", "-Wextra"}
             limitations = []
-            if task.compilerFlags:
+            if any(flag not in default_compiler_flags for flag in task.compilerFlags):
                 limitations.append("compiler-flags-not-yet-applied")
 
             return SandboxResult(
