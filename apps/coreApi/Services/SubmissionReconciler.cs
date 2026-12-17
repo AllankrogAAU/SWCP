@@ -123,7 +123,7 @@ public sealed class SubmissionReconciler(
                 submission.Id,
                 assignment.Id,
                 submission.SourceCode,
-                ["-Wall", "-Wextra", "-O2", "-std=c11"],
+                ["-Wall", "-Wextra"],
                 cases,
                 HarnessSource: assignment.HarnessSource,
                 RunStdin: submission.Action == "run" ? submission.StandardInput : ""), cancellationToken, submission.RetryCount);

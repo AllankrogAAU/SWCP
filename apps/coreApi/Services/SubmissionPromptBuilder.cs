@@ -189,9 +189,7 @@ public static class SubmissionPromptBuilder
                 maxMemory?.MemoryConsumedMegabytes,
                 maxMemory?.Index,
                 failures),
-            string.IsNullOrWhiteSpace(sandboxResult.ErrorClassification)
-                ? null
-                : sandboxResult.ErrorClassification);
+            SandboxErrorClassifier.Classify(sandboxResult));
     }
 
     private static IReadOnlyList<SandboxTestCase> ParseConfiguredTests(string? testCasesJson)

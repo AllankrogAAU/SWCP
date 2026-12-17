@@ -161,7 +161,7 @@ public static class SubmissionEndpoints
                 submission.Id,
                 assignment.Id,
                 submission.SourceCode,
-                ["-Wall", "-Wextra", "-O2", "-std=c11"],
+                ["-Wall", "-Wextra"],
                 testCases,
                 traceParent,
                 assignment.HarnessSource,
